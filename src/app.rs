@@ -5,9 +5,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use uuid::Uuid;
 
 use crate::config;
-use crate::model::{
-    AppData, ChecklistItem, Label, Project, Task, TaskLane, TimeSession, LABEL_COLOR_NAMES,
-};
+use crate::model::{AppData, ChecklistItem, Label, Task, TaskLane, TimeSession, LABEL_COLOR_NAMES};
 use crate::store;
 use crate::theme::{self, Theme};
 
@@ -330,7 +328,6 @@ pub struct SearchState {
 
 pub struct SearchResult {
     pub task_id: Uuid,
-    pub project_id: Uuid,
     pub title: String,
     pub project_name: String,
     pub due_date: Option<NaiveDate>,
@@ -359,7 +356,6 @@ pub enum InputMode {
 pub struct App {
     pub data: AppData,
     pub active_pane: ActivePane,
-    pub project_index: usize,
     pub task_index: usize,
     pub task_lane: TaskLane,
     pub detail_scroll: u16,
@@ -375,19 +371,13 @@ impl App {
         let theme = theme::by_name(&config.theme);
         let mut data = store::load()?;
 
-        if !data.projects.iter().any(|p| p.is_inbox) {
-            data.projects
-                .insert(0, Project::new("Inbox".to_string(), true));
-        }
-
         for task in &mut data.tasks {
             task.lane = if task.done { TaskLane::Done } else { task.lane };
         }
 
-        let mut app = Self {
+        let app = Self {
             data,
             active_pane: ActivePane::Tasks,
-            project_index: 0,
             task_index: 0,
             task_lane: TaskLane::Inbox,
             input_mode: InputMode::Normal,
@@ -396,10 +386,6 @@ impl App {
             yank_buffer: String::new(),
             should_quit: false,
         };
-        app.sort_projects();
-        if let Some(inbox_index) = app.data.projects.iter().position(|p| p.is_inbox) {
-            app.project_index = inbox_index;
-        }
         Ok(app)
     }
 
@@ -420,53 +406,14 @@ impl App {
         }
     }
 
-    fn sort_projects(&mut self) {
-        let selected_id = self.selected_project().map(|p| p.id);
-        self.data
-            .projects
-            .sort_by(|a, b| match (a.is_inbox, b.is_inbox) {
-                (true, false) => Ordering::Less,
-                (false, true) => Ordering::Greater,
-                _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
-            });
-        if let Some(id) = selected_id {
-            self.project_index = self
-                .data
-                .projects
-                .iter()
-                .position(|p| p.id == id)
-                .unwrap_or(0);
-        }
-    }
-
-    pub fn selected_project(&self) -> Option<&Project> {
-        self.data.projects.get(self.project_index)
-    }
-
     pub fn tasks_for_selected_project(&self) -> Vec<&Task> {
-        let Some(project) = self.selected_project() else {
-            return vec![];
-        };
-        let mut tasks: Vec<&Task> = self
-            .data
-            .tasks
-            .iter()
-            .filter(|t| t.project_id == project.id)
-            .collect();
+        let mut tasks: Vec<&Task> = self.data.tasks.iter().collect();
         sort_tasks(&mut tasks);
         tasks
     }
 
     pub fn tasks_for_lane(&self, lane: TaskLane) -> Vec<&Task> {
-        let Some(project) = self.selected_project() else {
-            return vec![];
-        };
-        let mut tasks: Vec<&Task> = self
-            .data
-            .tasks
-            .iter()
-            .filter(|t| t.project_id == project.id && t.lane == lane)
-            .collect();
+        let mut tasks: Vec<&Task> = self.data.tasks.iter().filter(|t| t.lane == lane).collect();
         sort_tasks(&mut tasks);
         tasks
     }
@@ -618,7 +565,7 @@ impl App {
     }
 
     fn start_new(&mut self) {
-        if self.active_pane == ActivePane::Tasks && self.selected_project().is_some() {
+        if self.active_pane == ActivePane::Tasks {
             self.input_mode = InputMode::TaskEdit(TaskEditState {
                 title: TextInput::empty(),
                 description: TextInput::empty(),
@@ -690,6 +637,7 @@ impl App {
                 task.position = None;
                 stop_running_session(task, now);
             }
+            task.updated_at = now;
         }
         self.clamp_task_index();
         let _ = self.save();
@@ -716,6 +664,7 @@ impl App {
                 task.position = None;
                 stop_running_session(task, now);
             }
+            task.updated_at = now;
         }
         self.task_lane = dest;
         self.task_index = self
@@ -747,6 +696,7 @@ impl App {
             } else {
                 stop_running_session(task, now);
             }
+            task.updated_at = now;
         }
 
         let _ = self.save();
@@ -766,15 +716,15 @@ impl App {
             if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
                 task.pinned = false;
                 task.position = None;
+                task.updated_at = Utc::now();
             }
         } else {
             // Prioritize to top: find lowest existing position, go one lower
-            let project_id = self.selected_project().map(|p| p.id);
             let min_pos = self
                 .data
                 .tasks
                 .iter()
-                .filter(|t| !t.done && t.pinned && Some(t.project_id) == project_id)
+                .filter(|t| !t.done && t.pinned && t.lane == self.task_lane)
                 .filter_map(|t| t.position)
                 .min()
                 .unwrap_or(1001);
@@ -782,6 +732,7 @@ impl App {
             if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
                 task.pinned = true;
                 task.position = Some(new_pos);
+                task.updated_at = Utc::now();
             }
         }
         // Follow the task to its new position in the sorted list
@@ -1155,9 +1106,10 @@ impl App {
                     task.due_date = due_date;
                     task.label_ids = label_ids;
                     task.checklist = checklist;
+                    task.updated_at = Utc::now();
                 }
-            } else if let Some(project_id) = self.selected_project().map(|p| p.id) {
-                let mut task = Task::new(project_id, title);
+            } else {
+                let mut task = Task::new(title);
                 task.description = description;
                 task.due_date = due_date;
                 task.label_ids = label_ids;
@@ -1624,18 +1576,11 @@ impl App {
         let mut results = Vec::new();
 
         for task in &self.data.tasks {
-            let project_name = self
-                .data
-                .projects
-                .iter()
-                .find(|p| p.id == task.project_id)
-                .map(|p| p.name.clone())
-                .unwrap_or_default();
+            let project_name = Self::lane_title(task.lane).to_string();
 
             if query.is_empty() {
                 results.push(SearchResult {
                     task_id: task.id,
-                    project_id: task.project_id,
                     title: task.title.clone(),
                     project_name,
                     due_date: task.due_date,
@@ -1654,7 +1599,6 @@ impl App {
                 if let Some(m) = title_match {
                     results.push(SearchResult {
                         task_id: task.id,
-                        project_id: task.project_id,
                         title: task.title.clone(),
                         project_name,
                         due_date: task.due_date,
@@ -1665,7 +1609,6 @@ impl App {
                 } else if let Some(_m) = desc_match {
                     results.push(SearchResult {
                         task_id: task.id,
-                        project_id: task.project_id,
                         title: task.title.clone(),
                         project_name,
                         due_date: task.due_date,
@@ -1701,18 +1644,14 @@ impl App {
 
     fn jump_to_search_result(&mut self) {
         let target = match &self.input_mode {
-            InputMode::Search(s) => s.results.get(s.selected).map(|r| (r.task_id, r.project_id)),
+            InputMode::Search(s) => s.results.get(s.selected).map(|r| r.task_id),
             _ => None,
         };
 
-        let Some((task_id, project_id)) = target else {
+        let Some(task_id) = target else {
             self.input_mode = InputMode::Normal;
             return;
         };
-
-        if let Some(pi) = self.data.projects.iter().position(|p| p.id == project_id) {
-            self.project_index = pi;
-        }
 
         self.task_lane = self
             .data

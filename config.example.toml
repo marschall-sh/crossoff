@@ -6,9 +6,12 @@
 #   dracula, gruvbox-dark, nord, solarized-light, rose-pine-dawn
 theme = "tokyo-night"
 
-# Optional: custom data location for syncing across machines.
-# You can set either:
-# - a directory (crossoff stores <dir>/data.json), or
-# - a full json file path.
+# Optional custom data location. For sync folders, use a directory.
 # data_dir = "/absolute/path/to/crossoff-data"
 # data_dir = "/absolute/path/to/crossoff-data/data.json"
+
+# Storage format. Keep "single-file" until every device uses a crossoff
+# version that supports object storage. Then switch every device to "objects".
+# In object storage, each task is a separate file and is safer for OwnCloud sync.
+# storage = "single-file"
+# storage = "objects"

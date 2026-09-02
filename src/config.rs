@@ -3,6 +3,19 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum StorageMode {
+    SingleFile,
+    Objects,
+}
+
+impl Default for StorageMode {
+    fn default() -> Self {
+        Self::SingleFile
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct Config {
     #[serde(default = "default_theme")]
@@ -11,6 +24,9 @@ pub struct Config {
     /// If set, data is stored in <data_dir>/data.json.
     #[serde(default)]
     pub data_dir: Option<String>,
+    /// Storage format. Keep `single-file` until every device is upgraded.
+    #[serde(default)]
+    pub storage: StorageMode,
 }
 
 impl Default for Config {
@@ -18,6 +34,7 @@ impl Default for Config {
         Self {
             theme: default_theme(),
             data_dir: None,
+            storage: StorageMode::SingleFile,
         }
     }
 }

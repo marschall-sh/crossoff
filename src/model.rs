@@ -2,23 +2,8 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Project {
-    pub id: Uuid,
-    pub name: String,
-    pub created_at: DateTime<Utc>,
-    pub is_inbox: bool,
-}
-
-impl Project {
-    pub fn new(name: String, is_inbox: bool) -> Self {
-        Self {
-            id: Uuid::new_v4(),
-            name,
-            created_at: Utc::now(),
-            is_inbox,
-        }
-    }
+fn now_utc() -> DateTime<Utc> {
+    Utc::now()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -86,7 +71,6 @@ impl Default for TaskLane {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     pub id: Uuid,
-    pub project_id: Uuid,
     pub title: String,
     pub description: String,
     pub due_date: Option<NaiveDate>,
@@ -95,6 +79,8 @@ pub struct Task {
     #[serde(default)]
     pub lane: TaskLane,
     pub created_at: DateTime<Utc>,
+    #[serde(default = "now_utc")]
+    pub updated_at: DateTime<Utc>,
     #[serde(default)]
     pub label_ids: Vec<Uuid>,
     #[serde(default)]
@@ -110,10 +96,9 @@ pub struct Task {
 }
 
 impl Task {
-    pub fn new(project_id: Uuid, title: String) -> Self {
+    pub fn new(title: String) -> Self {
         Self {
             id: Uuid::new_v4(),
-            project_id,
             title,
             description: String::new(),
             due_date: None,
@@ -121,6 +106,7 @@ impl Task {
             done_at: None,
             lane: TaskLane::Inbox,
             created_at: Utc::now(),
+            updated_at: Utc::now(),
             label_ids: vec![],
             checklist: vec![],
             position: None,
@@ -132,7 +118,6 @@ impl Task {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct AppData {
-    pub projects: Vec<Project>,
     pub tasks: Vec<Task>,
     #[serde(default)]
     pub labels: Vec<Label>,
