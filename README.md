@@ -89,13 +89,13 @@ Default data path:
 - `~/.local/share/crossoff/data.json`
 - or `XDG_DATA_HOME/crossoff/data.json`
 
-Storage supports a safe opt-in migration for synced folders:
+Storage uses sync-safe task files by default:
 
-- `storage = "single-file"` is the default legacy format (`data.json`)
-- `storage = "objects"` stores each task as an individual file, avoiding whole-board overwrites when devices add or change different tasks offline
-- object storage writes 7-day tombstones for deleted and expired Done tasks, preventing stale devices from reviving them
-- switch to object storage only after every device has upgraded to a version that supports it
-- atomic writes and legacy `data.json.bak` backups remain available in single-file mode
+- `storage = "objects"` stores each task in an individual JSON file, avoiding whole-board overwrites when devices add or change different tasks offline
+- this format writes 7-day tombstones for deleted and expired Done tasks, preventing stale devices from reviving them
+- on first use, an existing `data.json` is migrated to `tasks/` and `labels/`, while `data.json.migrated-backup` is retained
+- before sharing a folder, upgrade every device to a compatible crossoff version; let the first migration sync fully before starting crossoff on another device
+- `storage = "single-file"` remains available only for legacy `data.json` compatibility
 
 ## License
 

@@ -10,8 +10,9 @@ theme = "tokyo-night"
 # data_dir = "/absolute/path/to/crossoff-data"
 # data_dir = "/absolute/path/to/crossoff-data/data.json"
 
-# Storage format. Keep "single-file" until every device uses a crossoff
-# version that supports object storage. Then switch every device to "objects".
-# In object storage, each task is a separate file and is safer for OwnCloud sync.
+# Storage format. Object storage is the default and recommended format.
+# Each task is saved separately, which is safer for OwnCloud and other synced folders.
+storage = "objects"
+
+# Legacy compatibility only: use a single data.json file.
 # storage = "single-file"
-# storage = "objects"

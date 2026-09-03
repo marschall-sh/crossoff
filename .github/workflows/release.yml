@@ -83,5 +83,6 @@ jobs:
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
+          name: "Release ${{ github.ref_name }}"
           files: crossoff-*
           generate_release_notes: true

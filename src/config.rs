@@ -12,7 +12,7 @@ pub enum StorageMode {
 
 impl Default for StorageMode {
     fn default() -> Self {
-        Self::SingleFile
+        Self::Objects
     }
 }
 
@@ -21,10 +21,9 @@ pub struct Config {
     #[serde(default = "default_theme")]
     pub theme: String,
     /// Optional absolute path for crossoff data directory.
-    /// If set, data is stored in <data_dir>/data.json.
     #[serde(default)]
     pub data_dir: Option<String>,
-    /// Storage format. Keep `single-file` until every device is upgraded.
+    /// Storage format. Object storage is the default sync-safe format.
     #[serde(default)]
     pub storage: StorageMode,
 }
@@ -34,7 +33,7 @@ impl Default for Config {
         Self {
             theme: default_theme(),
             data_dir: None,
-            storage: StorageMode::SingleFile,
+            storage: StorageMode::Objects,
         }
     }
 }
