@@ -134,6 +134,7 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
             &[
                 ("\u{2191}\u{2193}", "scroll"),
                 ("e", "edit"),
+                ("y/Y/c", "copy"),
                 ("q/Esc", "back"),
                 ("/", "search"),
                 ("?", "help"),

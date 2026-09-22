@@ -201,7 +201,26 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(""));
     }
 
-    lines.push(Line::from(vec![
+    let copy_hint = if app.copy_feedback_active() {
+        vec![Span::styled(
+            " ✓ Copied!  ",
+            Style::default()
+                .fg(theme.project_count_fg)
+                .bg(theme.success)
+                .add_modifier(Modifier::BOLD),
+        )]
+    } else {
+        vec![
+            Span::styled(
+                "y/Y/c",
+                Style::default()
+                    .fg(theme.key_hint)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" copy  ", Style::default().fg(theme.fg_dim)),
+        ]
+    };
+    let mut footer = vec![
         Span::styled(
             "e",
             Style::default()
@@ -209,6 +228,9 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(" edit  ", Style::default().fg(theme.fg_dim)),
+    ];
+    footer.extend(copy_hint);
+    footer.extend([
         Span::styled(
             "q/Esc",
             Style::default()
@@ -223,7 +245,8 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ),
         Span::styled(" scroll", Style::default().fg(theme.fg_dim)),
-    ]));
+    ]);
+    lines.push(Line::from(footer));
 
     let para = Paragraph::new(lines)
         .block(block)

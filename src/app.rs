@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::time::{Duration, Instant};
 
 use chrono::{Datelike, Local, NaiveDate, Utc};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -240,7 +241,7 @@ fn insert_text(input: &mut TextInput, text: &str) {
     }
 }
 
-fn copy_to_system_clipboard(text: &str) {
+pub(crate) fn copy_to_system_clipboard(text: &str) {
     if text.is_empty() {
         return;
     }
@@ -363,6 +364,7 @@ pub struct App {
     pub theme: &'static Theme,
     pub yank_buffer: String,
     pub should_quit: bool,
+    pub copied_until: Option<Instant>,
 }
 
 impl App {
@@ -385,6 +387,7 @@ impl App {
             detail_scroll: 0,
             yank_buffer: String::new(),
             should_quit: false,
+            copied_until: None,
         };
         Ok(app)
     }
@@ -425,6 +428,97 @@ impl App {
 
     fn selected_task_id(&self) -> Option<Uuid> {
         self.selected_task().map(|t| t.id)
+    }
+
+    pub fn copy_feedback_active(&self) -> bool {
+        self.copied_until
+            .is_some_and(|until| Instant::now() < until)
+    }
+
+    fn mark_copied(&mut self) {
+        self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+    }
+
+    fn copy_selected_description(&mut self) {
+        let Some(task) = self.selected_task() else {
+            return;
+        };
+        self.yank_buffer = task.description.clone();
+        copy_to_system_clipboard(&self.yank_buffer);
+        self.mark_copied();
+    }
+
+    fn copy_selected_task(&mut self, markdown: bool) {
+        let Some(task) = self.selected_task() else {
+            return;
+        };
+        let labels = task
+            .label_ids
+            .iter()
+            .filter_map(|id| self.data.labels.iter().find(|label| label.id == *id))
+            .map(|label| label.name.as_str())
+            .collect::<Vec<_>>();
+        let status = if task.done { "Done" } else { "Open" };
+        let due = task
+            .due_date
+            .map(|date| date.format("%b %d, %Y").to_string());
+        let mut text = if markdown {
+            format!("# {}\n\n", task.title)
+        } else {
+            format!("{}\n\n", task.title)
+        };
+        if markdown {
+            text.push_str(&format!("- Status: {}\n", status));
+            if task.pinned {
+                text.push_str("- Priority: Yes\n");
+            }
+            if let Some(due) = &due {
+                text.push_str(&format!("- Due: {}\n", due));
+            }
+            if !labels.is_empty() {
+                text.push_str(&format!("- Labels: {}\n", labels.join(", ")));
+            }
+            if !task.description.is_empty() {
+                text.push_str(&format!("\n## Description\n\n{}\n", task.description));
+            }
+            if !task.checklist.is_empty() {
+                text.push_str("\n## Checklist\n\n");
+                for item in &task.checklist {
+                    text.push_str(&format!(
+                        "- [{}] {}\n",
+                        if item.done { "x" } else { " " },
+                        item.text
+                    ));
+                }
+            }
+        } else {
+            text.push_str(&format!("Status: {}\n", status));
+            if task.pinned {
+                text.push_str("Priority: Yes\n");
+            }
+            if let Some(due) = &due {
+                text.push_str(&format!("Due: {}\n", due));
+            }
+            if !labels.is_empty() {
+                text.push_str(&format!("Labels: {}\n", labels.join(", ")));
+            }
+            if !task.description.is_empty() {
+                text.push_str(&format!("\n{}\n", task.description));
+            }
+            if !task.checklist.is_empty() {
+                text.push_str("\nChecklist:\n");
+                for item in &task.checklist {
+                    text.push_str(&format!(
+                        "[{}] {}\n",
+                        if item.done { "x" } else { " " },
+                        item.text
+                    ));
+                }
+            }
+        }
+        self.yank_buffer = text;
+        copy_to_system_clipboard(&self.yank_buffer);
+        self.mark_copied();
     }
 
     fn clamp_task_index(&mut self) {
@@ -489,6 +583,9 @@ impl App {
                     self.active_pane = ActivePane::Tasks;
                     self.start_edit();
                 }
+                KeyCode::Char('y') => self.copy_selected_task(false),
+                KeyCode::Char('Y') => self.copy_selected_task(true),
+                KeyCode::Char('c') => self.copy_selected_description(),
                 KeyCode::Char('?') => self.input_mode = InputMode::Help,
                 KeyCode::Char('/') => self.open_search(),
                 _ => {}
