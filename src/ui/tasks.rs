@@ -21,26 +21,27 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let chunks = Layout::vertical([Constraint::Length(2), Constraint::Min(3)]).split(area);
     draw_board_header(f, app, chunks[0]);
 
-    let board = chunks[1];
-    let lanes = if board.width >= 90 {
-        Layout::horizontal([
-            Constraint::Percentage(33),
-            Constraint::Length(2),
-            Constraint::Percentage(34),
-            Constraint::Length(2),
-            Constraint::Percentage(33),
-        ])
-        .split(board)
-    } else {
-        Layout::horizontal([
-            Constraint::Percentage(33),
-            Constraint::Length(1),
-            Constraint::Percentage(34),
-            Constraint::Length(1),
-            Constraint::Percentage(33),
-        ])
-        .split(board)
-    };
+    // A TUI cannot scale its font with pixels, so cap the board in cell width on
+    // very wide terminals. This keeps cards readable instead of stretching three
+    // lanes across an ultrawide display.
+    const MAX_BOARD_WIDTH: u16 = 210;
+    let available_board = chunks[1];
+    let board_width = available_board.width.min(MAX_BOARD_WIDTH);
+    let board = Rect::new(
+        available_board.x + available_board.width.saturating_sub(board_width) / 2,
+        available_board.y,
+        board_width,
+        available_board.height,
+    );
+    let gutter = if board.width >= 90 { 2 } else { 1 };
+    let lanes = Layout::horizontal([
+        Constraint::Fill(1),
+        Constraint::Length(gutter),
+        Constraint::Fill(1),
+        Constraint::Length(gutter),
+        Constraint::Fill(1),
+    ])
+    .split(board);
 
     draw_lane(f, app, lanes[0], TaskLane::Inbox);
     draw_lane(f, app, lanes[2], TaskLane::Todo);

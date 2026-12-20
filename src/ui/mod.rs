@@ -182,3 +182,23 @@ pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let y = area.y + area.height.saturating_sub(height) / 2;
     Rect::new(x, y, width.min(area.width), height.min(area.height))
 }
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{buffer::Buffer, layout::Rect};
+
+    #[test]
+    fn large_terminal_buffer_updates_keep_their_coordinates() {
+        // More than 65,535 cells: older Ratatui versions wrapped the cell index.
+        let area = Rect::new(0, 0, 600, 200);
+        let previous = Buffer::empty(area);
+        let mut current = Buffer::empty(area);
+        current[(100, 150)].set_symbol("X");
+        current[(599, 199)].set_symbol("Y");
+
+        let changes = previous.diff(&current);
+        assert_eq!(changes.len(), 2);
+        assert_eq!((changes[0].0, changes[0].1), (100, 150));
+        assert_eq!((changes[1].0, changes[1].1), (599, 199));
+    }
+}
