@@ -295,8 +295,34 @@ pub struct DatePickerState {
     pub task_state: TaskEditState,
 }
 
+// The number of pages in a wrapped row is only known at render time.
+#[derive(Default)]
+pub struct RowPage(std::cell::Cell<usize>);
+
+impl RowPage {
+    pub fn clamp_to(&self, last: usize) -> usize {
+        let page = self.0.get().min(last);
+        self.0.set(page);
+        page
+    }
+
+    fn navigate(&self, code: KeyCode) -> bool {
+        let page = self.0.get();
+        match code {
+            KeyCode::PageUp => self.0.set(page.saturating_sub(1)),
+            KeyCode::PageDown => self.0.set(page.saturating_add(1)),
+            _ => {
+                self.0.set(0);
+                return false;
+            }
+        }
+        true
+    }
+}
+
 pub struct LabelPickerState {
     pub index: usize,
+    pub page: RowPage,
     pub assigned: Vec<Uuid>,
     pub task_state: TaskEditState,
     pub creating: Option<LabelCreateState>,
@@ -316,6 +342,7 @@ pub enum LabelCreateField {
 
 pub struct ChecklistEditorState {
     pub index: usize,
+    pub page: RowPage,
     pub items: Vec<ChecklistItem>,
     pub task_state: TaskEditState,
     pub editing: Option<TextInput>,
@@ -1129,6 +1156,7 @@ impl App {
                     let assigned = task_state.label_ids.clone();
                     self.input_mode = InputMode::LabelPicker(LabelPickerState {
                         index: 0,
+                        page: RowPage::default(),
                         assigned,
                         task_state,
                         creating: None,
@@ -1142,6 +1170,7 @@ impl App {
                     let items = task_state.checklist.clone();
                     self.input_mode = InputMode::ChecklistEditor(ChecklistEditorState {
                         index: 0,
+                        page: RowPage::default(),
                         items,
                         task_state,
                         editing: None,
@@ -1351,6 +1380,9 @@ impl App {
             _ => {
                 if let InputMode::LabelPicker(ref mut state) = self.input_mode {
                     let label_count = self.data.labels.len();
+                    if state.page.navigate(key.code) {
+                        return;
+                    }
                     match key.code {
                         KeyCode::Up | KeyCode::Char('k') => {
                             if state.index > 0 {
@@ -1473,16 +1505,19 @@ impl App {
     // --- Checklist Editor Mode ---
 
     fn handle_checklist_editor_key(&mut self, key: KeyEvent) {
-        let is_editing = matches!(
-            &self.input_mode,
-            InputMode::ChecklistEditor(s) if s.editing.is_some()
-        );
-        if is_editing {
-            self.handle_checklist_text_key(key);
+        let InputMode::ChecklistEditor(state) = &mut self.input_mode else {
+            return;
+        };
+        if state.editing.is_some() {
+            Self::handle_checklist_text_key(state, key);
+            if !is_save(key) {
+                return;
+            }
+        }
+        if state.page.navigate(key.code) {
             return;
         }
-
-        if is_save(key) {
+        if is_save(key) || key.code == KeyCode::Esc {
             if let InputMode::ChecklistEditor(mut state) =
                 std::mem::replace(&mut self.input_mode, InputMode::Normal)
             {
@@ -1493,103 +1528,64 @@ impl App {
         }
 
         match key.code {
-            KeyCode::Esc => {
-                if let InputMode::ChecklistEditor(mut state) =
-                    std::mem::replace(&mut self.input_mode, InputMode::Normal)
-                {
-                    state.task_state.checklist = state.items;
-                    self.input_mode = InputMode::TaskEdit(state.task_state);
+            KeyCode::Up | KeyCode::Char('k') => {
+                state.index = state.index.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if state.index < state.items.len().saturating_sub(1) {
+                    state.index += 1;
                 }
             }
-            _ => {
-                if let InputMode::ChecklistEditor(ref mut state) = self.input_mode {
-                    match key.code {
-                        KeyCode::Up | KeyCode::Char('k') => {
-                            if state.index > 0 {
-                                state.index -= 1;
-                            }
-                        }
-                        KeyCode::Down | KeyCode::Char('j') => {
-                            if state.index < state.items.len().saturating_sub(1) {
-                                state.index += 1;
-                            }
-                        }
-                        KeyCode::Char(' ') => {
-                            if let Some(item) = state.items.get_mut(state.index) {
-                                item.done = !item.done;
-                            }
-                        }
-                        KeyCode::Char('n') => {
-                            let new_item = ChecklistItem::new(String::new());
-                            state.items.push(new_item);
-                            state.index = state.items.len() - 1;
-                            state.editing = Some(TextInput::empty());
-                        }
-                        KeyCode::Char('e') => {
-                            if let Some(item) = state.items.get(state.index) {
-                                state.editing = Some(TextInput::new(item.text.clone()));
-                            }
-                        }
-                        KeyCode::Char('d') => {
-                            if !state.items.is_empty() {
-                                state.items.remove(state.index);
-                                if state.index >= state.items.len() && state.index > 0 {
-                                    state.index -= 1;
-                                }
-                            }
-                        }
-                        _ => {}
+            KeyCode::Char(' ') => {
+                if let Some(item) = state.items.get_mut(state.index) {
+                    item.done = !item.done;
+                }
+            }
+            KeyCode::Char('n') => {
+                // A draft lives past the last item until it is confirmed.
+                state.index = state.items.len();
+                state.editing = Some(TextInput::empty());
+            }
+            KeyCode::Char('e') => {
+                if let Some(item) = state.items.get(state.index) {
+                    state.editing = Some(TextInput::new(item.text.clone()));
+                }
+            }
+            KeyCode::Char('d') => {
+                if !state.items.is_empty() {
+                    state.items.remove(state.index);
+                    if state.index >= state.items.len() && state.index > 0 {
+                        state.index -= 1;
                     }
                 }
             }
+            _ => {}
         }
     }
 
-    fn handle_checklist_text_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Enter => {
-                if let InputMode::ChecklistEditor(ref mut state) = self.input_mode {
-                    if let Some(input) = state.editing.take() {
-                        let text = input.text.trim().to_string();
-                        if text.is_empty() {
-                            if state.index < state.items.len()
-                                && state.items[state.index].text.is_empty()
-                            {
-                                state.items.remove(state.index);
-                                if state.index >= state.items.len() && state.index > 0 {
-                                    state.index -= 1;
-                                }
-                            }
-                        } else if let Some(item) = state.items.get_mut(state.index) {
-                            item.text = text;
-                        }
-                    }
-                }
-            }
-            KeyCode::Esc => {
-                if let InputMode::ChecklistEditor(ref mut state) = self.input_mode {
-                    if let Some(ref input) = state.editing {
-                        if input.text.is_empty()
-                            && state.index < state.items.len()
-                            && state.items[state.index].text.is_empty()
-                        {
-                            state.items.remove(state.index);
-                            if state.index >= state.items.len() && state.index > 0 {
-                                state.index -= 1;
-                            }
-                        }
-                    }
-                    state.editing = None;
-                }
-            }
-            _ => {
-                if let InputMode::ChecklistEditor(ref mut state) = self.input_mode {
-                    if let Some(ref mut input) = state.editing {
-                        apply_text_input(input, key);
-                    }
+    fn handle_checklist_text_key(state: &mut ChecklistEditorState, key: KeyEvent) {
+        let Some(input) = &mut state.editing else {
+            return;
+        };
+        if !matches!(key.code, KeyCode::Enter | KeyCode::Esc) && !is_save(key) {
+            apply_text_input(input, key);
+            return;
+        }
+        let text = input.text.trim();
+        if key.code != KeyCode::Esc && !text.is_empty() {
+            if let Some(item) = state.items.get_mut(state.index) {
+                item.text = text.to_owned();
+            } else {
+                state.items.push(ChecklistItem::new(text.to_owned()));
+                if key.code == KeyCode::Enter {
+                    state.index = state.items.len();
+                    state.editing = Some(TextInput::empty());
+                    return;
                 }
             }
         }
+        state.editing = None;
+        state.index = state.index.min(state.items.len().saturating_sub(1));
     }
 
     // --- Confirm Delete Mode ---

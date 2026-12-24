@@ -63,6 +63,12 @@ rm -rf ~/.config/crossoff ~/.local/share/crossoff
 | `?` | Help |
 | `q` | Quit app / close details |
 
+### Editing a checklist
+
+Open **Checklist** with `Enter`. Press `n` to add an item, then `Enter` to start the next one. Press `Enter` on a blank item to finish. Use `Space` to toggle, `e` to edit, or `d` to delete. Long items wrap; `PgUp` / `PgDn` page through an item taller than the dialog.
+
+`Esc` cancels the current draft. From the list, `Esc` returns to the task. Press `Ctrl+S` in the task editor to save.
+
 ## Configuration
 
 Config file:

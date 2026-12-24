@@ -9,13 +9,13 @@ use crate::app::{format_duration_compact, ActivePane, App};
 use crate::model::label_color_rgb;
 use crate::theme::Theme;
 
-use super::centered_rect;
+use super::{centered_rect, editor};
 
 pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     let theme = app.theme;
 
-    let width = (area.width * 78 / 100).max(64).min(108);
-    let height = (area.height * 84 / 100).max(20).min(42);
+    let width = (u32::from(area.width) * 78 / 100).clamp(64, 108) as u16;
+    let height = (u32::from(area.height) * 84 / 100).clamp(20, 42) as u16;
     let panel = centered_rect(width, height, area);
 
     let is_active = app.active_pane == ActivePane::Detail;
@@ -36,7 +36,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         .padding(Padding::new(3, 3, 1, 1))
         .style(Style::default().bg(theme.header_bg));
 
-    f.render_widget(ratatui::widgets::Clear, panel);
+    editor::surface(f, panel, theme);
 
     let Some(task) = app.selected_task() else {
         f.render_widget(block, panel);

@@ -1,13 +1,13 @@
 [package]
 name = "crossoff"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2021"
 description = "A fast, keyboard-driven terminal task manager"
 license = "MIT"
 repository = "https://github.com/marschall-sh/crossoff"
 
 [dependencies]
-ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "unstable-rendered-line-info"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = { version = "0.4", features = ["serde"] }
@@ -16,3 +16,4 @@ dirs = "5"
 uuid = { version = "1", features = ["v4", "serde"] }
 anyhow = "1"
 arboard = "3"
+unicode-segmentation = "1"

@@ -18,21 +18,11 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         return;
     }
 
+    let area = board_area(area);
     let chunks = Layout::vertical([Constraint::Length(2), Constraint::Min(3)]).split(area);
     draw_board_header(f, app, chunks[0]);
 
-    // A TUI cannot scale its font with pixels, so cap the board in cell width on
-    // very wide terminals. This keeps cards readable instead of stretching three
-    // lanes across an ultrawide display.
-    const MAX_BOARD_WIDTH: u16 = 210;
-    let available_board = chunks[1];
-    let board_width = available_board.width.min(MAX_BOARD_WIDTH);
-    let board = Rect::new(
-        available_board.x + available_board.width.saturating_sub(board_width) / 2,
-        available_board.y,
-        board_width,
-        available_board.height,
-    );
+    let board = chunks[1];
     let gutter = if board.width >= 90 { 2 } else { 1 };
     let lanes = Layout::horizontal([
         Constraint::Fill(1),
@@ -46,6 +36,16 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     draw_lane(f, app, lanes[0], TaskLane::Inbox);
     draw_lane(f, app, lanes[2], TaskLane::Todo);
     draw_lane(f, app, lanes[4], TaskLane::Done);
+}
+
+pub(super) fn board_area(area: Rect) -> Rect {
+    let width = area.width.min(210);
+    Rect::new(
+        area.x + (area.width - width) / 2,
+        area.y,
+        width,
+        area.height,
+    )
 }
 
 fn draw_board_header(f: &mut Frame, app: &App, area: Rect) {
@@ -105,7 +105,7 @@ fn draw_lane(f: &mut Frame, app: &App, area: Rect, lane: TaskLane) {
         let msg = match lane {
             TaskLane::Inbox => "Add a task with n",
             TaskLane::Todo => "Move tasks here with L",
-            TaskLane::Done => "Completed tasks stay here for 24h",
+            TaskLane::Done => "Completed tasks stay 24h",
         };
         let empty = Block::default()
             .borders(Borders::ALL)
@@ -117,12 +117,13 @@ fn draw_lane(f: &mut Frame, app: &App, area: Rect, lane: TaskLane) {
             Rect::new(cards_area.x, cards_area.y, cards_area.width, 4),
         );
         f.render_widget(
-            Paragraph::new(Span::styled(msg, Style::default().fg(theme.fg_dim))),
+            Paragraph::new(Span::styled(msg, Style::default().fg(theme.fg_dim)))
+                .wrap(ratatui::widgets::Wrap { trim: true }),
             Rect::new(
                 empty_inner.x + 1,
-                empty_inner.y + 1,
+                empty_inner.y,
                 empty_inner.width.saturating_sub(2),
-                1,
+                empty_inner.height,
             ),
         );
         return;
@@ -235,29 +236,34 @@ fn draw_lane_header(
     lane_color: Color,
 ) {
     let theme = app.theme;
+    if area.width == 0 || area.height == 0 {
+        return;
+    }
+    let heading = format!("● {}", App::lane_title(lane));
+    let count_text = count.to_string();
+    let padding =
+        (area.width as usize).saturating_sub(Span::raw(&heading).width() + count_text.len());
     let title = Line::from(vec![
         Span::styled("● ", Style::default().fg(lane_color)),
         Span::styled(
             App::lane_title(lane),
             Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
         ),
-        Span::raw(" "),
-        Span::styled(
-            format!(" {} ", count),
-            Style::default()
-                .fg(theme.project_count_fg)
-                .bg(theme.project_count_bg),
-        ),
+        Span::raw(" ".repeat(padding)),
+        Span::styled(count_text, Style::default().fg(theme.fg_dim)),
     ]);
     f.render_widget(
         Paragraph::new(title).style(Style::default().bg(theme.bg)),
         Rect::new(area.x, area.y, area.width, 1),
     );
 
-    let subtitle = match lane {
-        TaskLane::Inbox => "Ready to be picked up",
-        TaskLane::Todo => "Currently being worked on",
-        TaskLane::Done => "Auto-clears after 24h",
+    if area.height < 2 {
+        return;
+    }
+    let subtitle = if lane == TaskLane::Done {
+        "Auto-clears after 24h".to_owned()
+    } else {
+        "─".repeat(area.width as usize)
     };
     f.render_widget(
         Paragraph::new(Span::styled(subtitle, Style::default().fg(theme.fg_dim)))
@@ -268,16 +274,16 @@ fn draw_lane_header(
 
 fn render_task_card(f: &mut Frame, app: &App, task: &Task, area: Rect, selected: bool) {
     let theme = app.theme;
-    let border = if selected { theme.accent } else { theme.border };
-    let bg = if selected {
-        theme.bg_selected
-    } else {
-        theme.header_bg
+    let running = app.is_task_running(task.id);
+    let bg = match (running, selected, task.done) {
+        (true, true, _) => theme.bg_running_selected,
+        (true, false, _) => theme.bg_running,
+        (false, true, _) => theme.bg_selected,
+        (false, false, true) => theme.bg,
+        _ => theme.header_bg,
     };
     let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(border))
+        .padding(Padding::new(1, 1, 1, 1))
         .style(Style::default().bg(bg));
     let inner = block.inner(area);
     f.render_widget(block, area);
@@ -297,6 +303,8 @@ fn render_task_card(f: &mut Frame, app: &App, task: &Task, area: Rect, selected:
     let has_priority = task.pinned && !task.done;
     let title_max = if has_priority {
         content_width.saturating_sub(3)
+    } else if task.done {
+        content_width.saturating_sub(2)
     } else {
         content_width
     };
@@ -308,9 +316,13 @@ fn render_task_card(f: &mut Frame, app: &App, task: &Task, area: Rect, selected:
     } else {
         Style::default().fg(theme.fg).add_modifier(Modifier::BOLD)
     };
-    let mut title_spans = vec![Span::styled(title.clone(), title_style)];
+    let mut title_spans = Vec::new();
+    if task.done {
+        title_spans.push(Span::styled("✓ ", Style::default().fg(theme.success)));
+    }
+    title_spans.push(Span::styled(title.clone(), title_style));
     if has_priority {
-        let title_width = title.chars().count() as u16;
+        let title_width = Span::raw(&title).width() as u16;
         let padding = content_width.saturating_sub(title_width + 3) as usize;
         title_spans.push(Span::raw(" ".repeat(padding)));
         title_spans.push(Span::styled(
@@ -325,14 +337,41 @@ fn render_task_card(f: &mut Frame, app: &App, task: &Task, area: Rect, selected:
         Rect::new(content_x, inner.y, content_width, 1),
     );
 
-    let meta = task_meta_spans(app, task, content_width as usize);
+    let meta = if task.done {
+        task.done_at
+            .map(|at| {
+                vec![Span::styled(
+                    completed_age(at, chrono::Utc::now()),
+                    Style::default().fg(theme.fg_dim),
+                )]
+            })
+            .unwrap_or_default()
+    } else {
+        task_meta_spans(app, task, content_width as usize, bg)
+    };
     f.render_widget(
         Paragraph::new(Line::from(meta)).style(Style::default().bg(bg)),
         Rect::new(content_x, inner.y + 2, content_width, 1),
     );
 }
 
-fn task_meta_spans<'a>(app: &'a App, task: &'a Task, max_width: usize) -> Vec<Span<'a>> {
+fn completed_age(at: chrono::DateTime<chrono::Utc>, now: chrono::DateTime<chrono::Utc>) -> String {
+    let seconds = (now - at).num_seconds().max(0);
+    if seconds < 60 {
+        "just now".into()
+    } else if seconds < 3600 {
+        format!("{}m ago", seconds / 60)
+    } else {
+        format!("{}h ago", seconds / 3600)
+    }
+}
+
+fn task_meta_spans<'a>(
+    app: &'a App,
+    task: &'a Task,
+    max_width: usize,
+    card_bg: Color,
+) -> Vec<Span<'a>> {
     let theme = app.theme;
     let today = Local::now().date_naive();
     let mut spans = Vec::new();
@@ -342,10 +381,7 @@ fn task_meta_spans<'a>(app: &'a App, task: &'a Task, max_width: usize) -> Vec<Sp
         let (date, color) = format_due_date(due, today, theme);
         let chip = format!(" {} ", date);
         used += chip.len() + 1;
-        spans.push(Span::styled(
-            chip,
-            Style::default().fg(color).bg(theme.border),
-        ));
+        spans.push(Span::styled(chip, Style::default().fg(color)));
         spans.push(Span::raw(" "));
     }
 
@@ -356,11 +392,14 @@ fn task_meta_spans<'a>(app: &'a App, task: &'a Task, max_width: usize) -> Vec<Sp
                 break;
             }
             let (r, g, b) = label_color_rgb(&label.color);
-            let bg = Color::Rgb(r, g, b);
-            let fg = if (r as u16 + g as u16 + b as u16) > 384 {
-                Color::Rgb(0x1a, 0x1a, 0x1a)
-            } else {
-                Color::Rgb(0xf0, 0xf0, 0xf0)
+            let fg = Color::Rgb(r, g, b);
+            let bg = match card_bg {
+                Color::Rgb(br, bg, bb) => Color::Rgb(
+                    ((br as u16 * 4 + r as u16) / 5) as u8,
+                    ((bg as u16 * 4 + g as u16) / 5) as u8,
+                    ((bb as u16 * 4 + b as u16) / 5) as u8,
+                ),
+                _ => card_bg,
             };
             used += pill.len() + 1;
             spans.push(Span::styled(pill, Style::default().bg(bg).fg(fg)));
@@ -377,13 +416,11 @@ fn task_meta_spans<'a>(app: &'a App, task: &'a Task, max_width: usize) -> Vec<Sp
             used += checklist.len() + 1;
             spans.push(Span::styled(
                 checklist,
-                Style::default()
-                    .fg(if complete {
-                        theme.success
-                    } else {
-                        theme.fg_dim
-                    })
-                    .bg(theme.border),
+                Style::default().fg(if complete {
+                    theme.success
+                } else {
+                    theme.fg_dim
+                }),
             ));
             spans.push(Span::raw(" "));
         }
@@ -432,12 +469,22 @@ fn lane_indicator_color(lane: TaskLane, theme: &Theme) -> Color {
 }
 
 fn truncate(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        text.to_string()
-    } else {
-        let take = max.saturating_sub(1);
-        format!("{}…", text.chars().take(take).collect::<String>())
+    use unicode_segmentation::UnicodeSegmentation;
+    if Span::raw(text).width() <= max {
+        return text.to_owned();
     }
+    if max == 0 {
+        return String::new();
+    }
+    let mut width = 0;
+    let prefix = text
+        .graphemes(true)
+        .take_while(|glyph| {
+            width += Span::raw(*glyph).width();
+            width < max
+        })
+        .collect::<String>();
+    format!("{prefix}…")
 }
 
 fn format_due_date(due: NaiveDate, today: NaiveDate, theme: &Theme) -> (String, Color) {
@@ -452,7 +499,7 @@ fn format_due_date(due: NaiveDate, today: NaiveDate, theme: &Theme) -> (String, 
     } else if days == 1 {
         ("Tomorrow".to_string(), theme.warning)
     } else if days < 7 {
-        (due.format("%a").to_string(), theme.accent)
+        (due.format("%a").to_string(), theme.fg_dim)
     } else if due.year() == today.year() {
         (due.format("%b %d").to_string(), theme.fg_dim)
     } else {

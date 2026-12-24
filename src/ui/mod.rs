@@ -1,5 +1,6 @@
 mod detail;
 mod dialogs;
+mod editor;
 mod tasks;
 
 use chrono::Local;
@@ -9,7 +10,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 use ratatui::Frame;
 
-use crate::app::{format_duration_compact, ActivePane, App, InputMode};
+use crate::app::{ActivePane, App, InputMode};
 
 pub fn draw(f: &mut Frame, app: &App) {
     let theme = app.theme;
@@ -33,12 +34,37 @@ pub fn draw(f: &mut Frame, app: &App) {
     .split(app_area);
 
     draw_content(f, app, chunks[0]);
-    draw_status_bar(f, app, chunks[1]);
+    draw_status_bar(f, app, tasks::board_area(chunks[1]));
+    let parent = match &app.input_mode {
+        InputMode::TaskEdit(s) => Some(s),
+        InputMode::DatePicker(s) => Some(&s.task_state),
+        InputMode::LabelPicker(s) => Some(&s.task_state),
+        InputMode::ChecklistEditor(s) => Some(&s.task_state),
+        _ => None,
+    };
+    if let Some(task) = parent {
+        if full_area.width < 24 || full_area.height < 12 {
+            f.render_widget(ratatui::widgets::Clear, full_area);
+            f.render_widget(Paragraph::new("Resize to 24×12 to edit"), full_area);
+            return;
+        }
+        editor::dim(f, full_area);
+        dialogs::draw_task_edit(f, app, task);
+        if !matches!(app.input_mode, InputMode::TaskEdit(_)) {
+            editor::dim(f, editor::task_area(full_area));
+        }
+    }
+    if matches!(
+        app.input_mode,
+        InputMode::Search(_) | InputMode::ConfirmDelete(_) | InputMode::Help
+    ) {
+        editor::dim(f, full_area);
+    }
     match &app.input_mode {
-        InputMode::TaskEdit(state) => dialogs::draw_task_edit(f, app, state),
+        InputMode::TaskEdit(_) => {}
         InputMode::DatePicker(state) => dialogs::draw_date_picker(f, app, state),
         InputMode::LabelPicker(state) => dialogs::draw_label_picker(f, app, state),
-        InputMode::ChecklistEditor(state) => dialogs::draw_checklist_editor(f, app, state),
+        InputMode::ChecklistEditor(state) => editor::draw_checklist(f, app, state),
         InputMode::Search(state) => dialogs::draw_search(f, app, state),
         InputMode::ConfirmDelete(target) => dialogs::draw_confirm_delete(f, app, target),
         InputMode::Help => dialogs::draw_help(f, app),
@@ -53,6 +79,7 @@ fn draw_content(f: &mut Frame, app: &App, area: Rect) {
 fn draw_right_pane(f: &mut Frame, app: &App, area: Rect) {
     tasks::draw(f, app, area);
     if app.active_pane == ActivePane::Detail {
+        editor::dim(f, area);
         detail::draw(f, app, area);
     }
 }
@@ -76,105 +103,114 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
         .filter(|t| !t.done && t.due_date.map(|d| d < today).unwrap_or(false))
         .count();
 
-    let mut stats_spans: Vec<Span> = vec![Span::raw("  ")];
-    stats_spans.push(Span::styled(
-        format!("{}", active_count),
-        Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
-    ));
-    stats_spans.push(Span::styled(
-        if active_count == 1 { " task" } else { " tasks" },
-        Style::default().fg(theme.fg_dim),
-    ));
-    if overdue_count > 0 {
-        stats_spans.push(Span::styled("  ", Style::default()));
-        stats_spans.push(Span::styled(
-            format!("{}", overdue_count),
-            Style::default()
-                .fg(theme.error)
-                .add_modifier(Modifier::BOLD),
-        ));
-        stats_spans.push(Span::styled(" overdue", Style::default().fg(theme.error)));
-    }
-    if let Some((title, seconds)) = app.running_task_summary() {
-        let display_title = if title.chars().count() > 20 {
-            format!("{}…", title.chars().take(20).collect::<String>())
-        } else {
-            title
-        };
-        stats_spans.push(Span::styled("  ", Style::default()));
-        stats_spans.push(Span::styled("●", Style::default().fg(theme.accent)));
-        stats_spans.push(Span::styled(" ", Style::default()));
-        stats_spans.push(Span::styled(display_title, Style::default().fg(theme.fg)));
-        stats_spans.push(Span::styled(" ", Style::default()));
-        stats_spans.push(Span::styled(
-            format_duration_compact(seconds),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ));
-    }
-
-    // Key hints
-    let hint_spans = match app.active_pane {
-        ActivePane::Tasks => build_hints(
-            &[
-                ("h/l", "lane"),
-                ("H/L", "move"),
-                ("Space", "done"),
-                ("Enter", "detail"),
-                ("n", "new"),
-                ("e", "edit"),
-                ("p", "priority"),
-                ("t", "timer"),
-                ("?", "help"),
-            ],
-            theme,
+    let mut stats = Line::from(vec![
+        Span::styled(
+            format!("{}", active_count),
+            Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
         ),
-        ActivePane::Detail => build_hints(
-            &[
-                ("\u{2191}\u{2193}", "scroll"),
-                ("e", "edit"),
-                ("y/Y/c", "copy"),
-                ("q/Esc", "back"),
-                ("/", "search"),
-                ("?", "help"),
-            ],
-            theme,
-        ),
-    };
-
-    // Calculate widths and padding
-    let stats_width: usize = stats_spans.iter().map(|s| s.content.len()).sum();
-    let hint_width: usize = hint_spans.iter().map(|s| s.content.len()).sum();
-    let used = stats_width + hint_width;
-    let padding = (bar_area.width as usize).saturating_sub(used + 1);
-
-    let mut spans = stats_spans;
-    spans.push(Span::raw(" ".repeat(padding)));
-    spans.extend(hint_spans);
-
-    let bar = Paragraph::new(Line::from(spans)).style(Style::default().bg(theme.header_bg));
-    f.render_widget(bar, bar_area);
-}
-
-fn build_hints<'a>(hints: &[(&'a str, &'a str)], theme: &crate::theme::Theme) -> Vec<Span<'a>> {
-    let mut spans = Vec::new();
-    for (i, (key, desc)) in hints.iter().enumerate() {
-        if i > 0 {
-            spans.push(Span::styled("  ", Style::default().fg(theme.fg_dim)));
-        }
-        spans.push(Span::styled(
-            *key,
-            Style::default()
-                .fg(theme.key_hint)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            format!(" {}", desc),
+        Span::styled(
+            if active_count == 1 { " task" } else { " tasks" },
             Style::default().fg(theme.fg_dim),
+        ),
+    ]);
+    if overdue_count > 0 {
+        stats.spans.push(Span::styled(
+            format!(" · {} overdue", overdue_count),
+            Style::default().fg(theme.error),
         ));
     }
-    spans
+    let available = bar_area.width as usize;
+    let left_width = stats.width().min(available);
+    f.render_widget(
+        stats,
+        Rect::new(bar_area.x, bar_area.y, left_width as u16, 1),
+    );
+
+    let actions: &[(&str, &str)] = match app.active_pane {
+        ActivePane::Tasks => &[
+            ("?", "help"),
+            ("n", "new"),
+            ("e", "edit"),
+            ("t", "timer"),
+            ("/", "search"),
+            ("h/l", "lane"),
+            ("H/L", "move"),
+            ("Space", "done"),
+            ("Enter", "detail"),
+            ("p", "priority"),
+        ],
+        ActivePane::Detail => &[
+            ("q/Esc", "back"),
+            ("?", "help"),
+            ("e", "edit"),
+            ("y/Y/c", "copy"),
+            ("↑↓", "scroll"),
+        ],
+    };
+    let mut hints = Vec::new();
+    let mut hint_width = 0;
+    // Leave room for the timer before optional actions on narrower terminals.
+    let timer = app.running_task_summary();
+    let timer_reserve = if timer.is_some() { 13 } else { 0 };
+    for &(key, desc) in actions {
+        let width = Span::raw(key).width() + 1 + Span::raw(desc).width() + 2;
+        if left_width + hint_width + width + timer_reserve + 2 > available {
+            continue;
+        }
+        hints.extend([
+            Span::styled(
+                key.to_owned(),
+                Style::default()
+                    .fg(theme.key_hint)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" {desc}  "), Style::default().fg(theme.fg_dim)),
+        ]);
+        hint_width += width;
+    }
+    let right_x = bar_area.right().saturating_sub(hint_width as u16);
+    if let Some((title, seconds)) = timer {
+        let time = format!(
+            "{:02}:{:02}:{:02}",
+            seconds.max(0) / 3600,
+            seconds.max(0) / 60 % 60,
+            seconds.max(0) % 60
+        );
+        let room = right_x.saturating_sub(bar_area.x + left_width as u16 + 2) as usize;
+        if room >= time.len() + 2 {
+            let max_title = room.saturating_sub(time.len() + 3);
+            let title = unicode_segmentation::UnicodeSegmentation::graphemes(title.as_str(), true)
+                .scan(0usize, |width, g| {
+                    *width += Span::raw(g).width();
+                    (*width <= max_title).then_some(g)
+                })
+                .collect::<String>();
+            let line = Line::from(vec![
+                Span::styled("● ", Style::default().fg(theme.accent)),
+                Span::styled(title, Style::default().fg(theme.fg)),
+                Span::raw(" "),
+                Span::styled(
+                    time,
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+            ]);
+            f.render_widget(
+                line,
+                Rect::new(
+                    bar_area.x + left_width as u16 + 2,
+                    bar_area.y,
+                    room as u16,
+                    1,
+                ),
+            );
+        }
+    }
+    f.render_widget(
+        Line::from(hints),
+        Rect::new(right_x, bar_area.y, hint_width as u16, 1),
+    );
 }
 
 pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
@@ -182,6 +218,9 @@ pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {
     let y = area.y + area.height.saturating_sub(height) / 2;
     Rect::new(x, y, width.min(area.width), height.min(area.height))
 }
+
+#[cfg(test)]
+mod editor_tests;
 
 #[cfg(test)]
 mod tests {

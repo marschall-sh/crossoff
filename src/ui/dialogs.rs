@@ -2,28 +2,23 @@ use chrono::{Datelike, Local, NaiveDate};
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use ratatui::widgets::{Block, BorderType, Borders, Paragraph};
 use ratatui::Frame;
 
 use crate::app::{
-    days_in_month, App, ChecklistEditorState, DatePickerState, DeleteTarget, DescriptionMode,
+    days_in_month, format_duration_compact, App, DatePickerState, DeleteTarget, DescriptionMode,
     LabelCreateField, LabelPickerState, SearchState, TaskEditState, TaskField,
 };
 use crate::model::{label_color_rgb, LABEL_COLOR_NAMES};
 
-use super::centered_rect;
+use super::{centered_rect, editor};
 
 // --- Task Edit Dialog ---
 
 pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
     let theme = app.theme;
-    let full_area = f.area();
-
-    // Responsive: match Task Details sizing/centering.
-    let width = (full_area.width * 78 / 100).max(64).min(108);
-    let height = (full_area.height * 84 / 100).max(21).min(42);
-    let area = centered_rect(width, height, full_area);
-    f.render_widget(Clear, area);
+    let area = editor::task_area(f.area());
+    editor::surface(f, area, theme);
 
     let title = if state.editing_id.is_some() {
         " Edit Task "
@@ -33,7 +28,7 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.input_border))
+        .border_style(Style::default().fg(theme.accent))
         .title(title)
         .title_style(
             Style::default()
@@ -51,25 +46,28 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
         .add_modifier(Modifier::BOLD);
     let y = inner.y;
 
-    // Fixed rows: 5 above textarea (unused + title label + title value + gap + desc label)
-    //           + 1 gap after textarea
-    //           + 2 (due date) + 2 (labels) + 2 (checklist) = 6
-    //           + 1 hints (last row) + 1 breathing row before hints
-    //           = 14 fixed rows; the rest goes to the description textarea.
-    let desc_rows = inner.height.saturating_sub(14).max(4);
-
-    // --- Title (single line) ---
-    draw_field(
+    let gap = u16::from(inner.height >= 15);
+    let row = |top| Rect::new(inner.x + 2, top, inner.width - 4, 1);
+    let title_active = state.active_field == TaskField::Title;
+    let title_rect = row(y + gap);
+    let title_style = Style::default().fg(theme.fg).add_modifier(Modifier::BOLD);
+    editor::input(
         f,
-        inner,
-        y + 1,
-        "Title",
-        &format!("  {}", state.title.text),
-        state.active_field == TaskField::Title,
-        label_s,
-        active_s,
-        theme,
+        title_rect,
+        &state.title,
+        title_active,
+        if title_active {
+            title_style.bg(theme.bg_selected)
+        } else {
+            title_style
+        },
     );
+    if state.title.text.is_empty() {
+        f.render_widget(Span::styled("Task title", label_s), title_rect);
+    }
+    let desc_top = title_rect.y + 1 + gap;
+    let row_due = inner.bottom() - 5 - gap;
+    let desc_rows = row_due - gap - desc_top - 1;
 
     // --- Description (multi-line textarea) ---
     let desc_active = state.active_field == TaskField::Description;
@@ -92,12 +90,12 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
     }
     f.render_widget(
         Paragraph::new(Line::from(desc_label_spans)),
-        Rect::new(inner.x, y + 4, inner.width, 1),
+        Rect::new(inner.x, desc_top, inner.width, 1),
     );
 
     let text_area_x = inner.x + 2;
-    let text_area_w = inner.width.saturating_sub(3);
-    let text_area_y = y + 5;
+    let text_area_w = inner.width.saturating_sub(4);
+    let text_area_y = desc_top + 1;
     let text_area = Rect::new(text_area_x, text_area_y, text_area_w, desc_rows);
 
     // Compute cursor position within the text area (logical lines, not soft-wrap)
@@ -131,156 +129,105 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
         ));
     }
 
-    // --- Due Date (follows immediately after textarea + 1 gap row) ---
-    let row_due = y + 5 + desc_rows + 1;
-    let date_text = match state.due_date {
-        Some(d) => format!("  {}", d.format("%b %d, %Y")),
-        None => "  No date (\u{23ce} to pick)".to_string(),
+    let mut metadata = |offset, name: &str, field, value: Line<'_>| {
+        let rect = row(row_due + offset);
+        let active = field == Some(state.active_field);
+        if active {
+            f.buffer_mut()
+                .set_style(rect, Style::default().bg(theme.bg_selected));
+        }
+        f.render_widget(
+            Span::styled(name, if active { active_s } else { label_s }),
+            rect,
+        );
+        f.render_widget(value, Rect::new(rect.x + 11, rect.y, rect.width - 11, 1));
     };
-    draw_field(
-        f,
-        inner,
-        row_due,
-        "Due Date",
-        &date_text,
-        state.active_field == TaskField::DueDate,
-        label_s,
-        active_s,
-        theme,
+    let due = state.due_date.map(|d| d.format("%b %d, %Y").to_string());
+    metadata(
+        0,
+        "Due date",
+        Some(TaskField::DueDate),
+        Line::from(due.unwrap_or_else(|| "No date".into())).style(Style::default().fg(theme.fg)),
     );
-
-    // --- Labels ---
-    let row_lbl = row_due + 2;
-    let label_text = if state.label_ids.is_empty() {
-        "  No labels (\u{23ce} to pick)".to_string()
+    let mut labels = Vec::new();
+    for id in &state.label_ids {
+        if let Some(label) = app.data.labels.iter().find(|l| l.id == *id) {
+            labels.push(editor::pill(&label.name, &label.color));
+            labels.push(Span::raw(" "));
+        }
+    }
+    if labels.is_empty() {
+        labels.push(Span::styled("No labels", label_s));
+    }
+    metadata(1, "Labels", Some(TaskField::Labels), Line::from(labels));
+    let total = state.checklist.len();
+    let done = state.checklist.iter().filter(|item| item.done).count();
+    let progress = if total == 0 {
+        Line::styled("No items", label_s)
+    } else if inner.width < 32 {
+        Line::from(format!("{done}/{total}"))
     } else {
-        let names: Vec<&str> = state
-            .label_ids
-            .iter()
-            .filter_map(|id| {
-                app.data
-                    .labels
-                    .iter()
-                    .find(|l| l.id == *id)
-                    .map(|l| l.name.as_str())
-            })
-            .collect();
-        format!("  {}", names.join(", "))
+        editor::progress(done, total, theme)
     };
-    draw_field(
-        f,
-        inner,
-        row_lbl,
-        "Labels",
-        &label_text,
-        state.active_field == TaskField::Labels,
-        label_s,
-        active_s,
-        theme,
+    metadata(2, "Checklist", Some(TaskField::Checklist), progress);
+    let seconds = state
+        .editing_id
+        .map(|id| app.task_tracked_seconds(id))
+        .unwrap_or(0);
+    metadata(
+        3,
+        "Tracked",
+        None,
+        Line::styled(
+            format_duration_compact(seconds),
+            Style::default().fg(theme.fg),
+        ),
     );
-
-    // --- Checklist ---
-    let row_cl = row_lbl + 2;
-    let cl_text = if state.checklist.is_empty() {
-        "  No items (\u{23ce} to edit)".to_string()
-    } else {
-        let done = state.checklist.iter().filter(|i| i.done).count();
-        format!("  {} items ({} done)", state.checklist.len(), done)
-    };
-    draw_field(
-        f,
-        inner,
-        row_cl,
-        "Checklist",
-        &cl_text,
-        state.active_field == TaskField::Checklist,
-        label_s,
-        active_s,
-        theme,
-    );
-
-    // --- Cursor for Title ---
-    if state.active_field == TaskField::Title {
-        f.set_cursor_position((inner.x + 2 + state.title.cursor as u16, y + 2));
+    if gap > 0 {
+        f.render_widget(
+            Span::styled(
+                "─".repeat((inner.width - 4) as usize),
+                Style::default().fg(theme.border),
+            ),
+            row(inner.bottom() - 2),
+        );
     }
 
     // --- Hints ---
-    let hints = if desc_active {
-        match state.description_mode {
-            DescriptionMode::Insert => Line::from(vec![
-                Span::styled("  ^S", Style::default().fg(theme.key_hint)),
-                Span::styled(" save  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("^G", Style::default().fg(theme.key_hint)),
-                Span::styled(" vim  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("Tab/↑↓", Style::default().fg(theme.key_hint)),
-                Span::styled(" field  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("Esc", Style::default().fg(theme.key_hint)),
-                Span::styled(" cancel", Style::default().fg(theme.fg_dim)),
-            ]),
-            DescriptionMode::Normal => Line::from(vec![
-                Span::styled(
-                    "  VIM",
-                    Style::default()
-                        .fg(theme.accent)
-                        .add_modifier(Modifier::BOLD),
-                ),
-                Span::styled("  ^S", Style::default().fg(theme.key_hint)),
-                Span::styled(" save  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("v", Style::default().fg(theme.key_hint)),
-                Span::styled(" visual  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("V", Style::default().fg(theme.key_hint)),
-                Span::styled(" line  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("dd", Style::default().fg(theme.key_hint)),
-                Span::styled(" delete line  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("Enter", Style::default().fg(theme.key_hint)),
-                Span::styled(" newline  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("Esc", Style::default().fg(theme.key_hint)),
-                Span::styled(" exit", Style::default().fg(theme.fg_dim)),
-            ]),
-            DescriptionMode::VisualChar { .. } | DescriptionMode::VisualLine { .. } => {
-                Line::from(vec![
-                    Span::styled(
-                        "  VIM",
-                        Style::default()
-                            .fg(theme.accent)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled("  ^S", Style::default().fg(theme.key_hint)),
-                    Span::styled(" save  ", Style::default().fg(theme.fg_dim)),
-                    Span::styled("y", Style::default().fg(theme.key_hint)),
-                    Span::styled(" yank  ", Style::default().fg(theme.fg_dim)),
-                    Span::styled("d", Style::default().fg(theme.key_hint)),
-                    Span::styled(" delete  ", Style::default().fg(theme.fg_dim)),
-                    Span::styled("p", Style::default().fg(theme.key_hint)),
-                    Span::styled(" replace  ", Style::default().fg(theme.fg_dim)),
-                    Span::styled("Enter", Style::default().fg(theme.key_hint)),
-                    Span::styled(" newline  ", Style::default().fg(theme.fg_dim)),
-                    Span::styled("Esc", Style::default().fg(theme.key_hint)),
-                    Span::styled(" normal", Style::default().fg(theme.fg_dim)),
-                ])
-            }
-        }
-    } else {
-        Line::from(vec![
-            Span::styled("  ^S", Style::default().fg(theme.key_hint)),
-            Span::styled(" save  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("^G", Style::default().fg(theme.key_hint)),
-            Span::styled(" vim  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("Tab/↑↓", Style::default().fg(theme.key_hint)),
-            Span::styled(" field  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("Esc", Style::default().fg(theme.key_hint)),
-            Span::styled(" cancel", Style::default().fg(theme.fg_dim)),
-        ])
+    let actions: &[(&str, &str)] = match state.active_field {
+        TaskField::Description => match state.description_mode {
+            DescriptionMode::Insert => &[
+                ("^S", "save"),
+                ("^G", "vim"),
+                ("Tab", "next"),
+                ("Esc", "cancel"),
+            ],
+            DescriptionMode::Normal => &[
+                ("^S", "save"),
+                ("Esc", "exit"),
+                ("v", "visual"),
+                ("V", "line"),
+                ("p", "paste"),
+                ("dd", "delete"),
+                ("Enter", "newline"),
+            ],
+            _ => &[
+                ("y", "yank"),
+                ("d", "delete"),
+                ("p", "replace"),
+                ("Esc", "normal"),
+                ("^S", "save"),
+            ],
+        },
+        TaskField::Title => &[("^S", "save"), ("Tab", "next"), ("Esc", "cancel")],
+        _ => &[
+            ("Enter", "open"),
+            ("^S", "save"),
+            ("Tab", "next"),
+            ("Esc", "cancel"),
+        ],
     };
-    f.render_widget(
-        Paragraph::new(hints),
-        Rect::new(
-            inner.x,
-            inner.y + inner.height.saturating_sub(1),
-            inner.width,
-            1,
-        ),
-    );
+    editor::hints(f, row(inner.bottom() - 1), theme, actions);
 }
 
 fn draw_description_editor(
@@ -397,54 +344,17 @@ fn textarea_cursor_pos(text: &str, cursor: usize) -> (u16, u16) {
     (col as u16, row as u16)
 }
 
-fn draw_field(
-    f: &mut Frame,
-    inner: Rect,
-    y: u16,
-    label: &str,
-    value: &str,
-    is_active: bool,
-    label_style: Style,
-    active_style: Style,
-    theme: &crate::theme::Theme,
-) {
-    let ls = if is_active { active_style } else { label_style };
-    f.render_widget(
-        Paragraph::new(Span::styled(format!("  {}", label), ls)),
-        Rect::new(inner.x, y, inner.width, 1),
-    );
-    let vs = if is_active {
-        Style::default()
-            .bg(theme.bg_selected)
-            .fg(theme.detail_value)
-    } else {
-        Style::default().fg(if value.contains("No ") {
-            theme.fg_dim
-        } else {
-            theme.detail_value
-        })
-    };
-    f.render_widget(
-        Paragraph::new(Span::styled(value, vs)).style(if is_active {
-            Style::default().bg(theme.bg_selected)
-        } else {
-            Style::default()
-        }),
-        Rect::new(inner.x, y + 1, inner.width, 1),
-    );
-}
-
 // --- Date Picker Dialog ---
 
 pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
     let theme = app.theme;
-    let area = centered_rect(36, 16, f.area());
-    f.render_widget(Clear, area);
+    let area = centered_rect(36, 15, f.area());
+    editor::surface(f, area, theme);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.input_border))
+        .border_style(Style::default().fg(theme.accent))
         .title(" Due Date ")
         .title_style(
             Style::default()
@@ -474,27 +384,24 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
     ];
     let month_name = month_names[(state.month - 1) as usize];
     let month_str = format!("\u{25c0}  {} {}  \u{25b6}", month_name, state.year);
-    let padding = (inner.width as usize).saturating_sub(month_str.len()) / 2;
+    let gap = u16::from(inner.height >= 12);
+    let cell = (inner.width / 7).min(4) as usize;
+    let calendar_row = |y| Rect::new(inner.x, y, inner.width, 1);
     f.render_widget(
-        Paragraph::new(Span::styled(
-            format!("{}{}", " ".repeat(padding), month_str),
+        Line::styled(
+            month_str,
             Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
-        )),
-        Rect::new(inner.x, inner.y + 1, inner.width, 1),
+        )
+        .centered(),
+        calendar_row(inner.y + gap),
     );
-
-    let headers = Line::from(vec![
-        Span::styled(" Mo", Style::default().fg(theme.fg_dim)),
-        Span::styled("  Tu", Style::default().fg(theme.fg_dim)),
-        Span::styled("  We", Style::default().fg(theme.fg_dim)),
-        Span::styled("  Th", Style::default().fg(theme.fg_dim)),
-        Span::styled("  Fr", Style::default().fg(theme.fg_dim)),
-        Span::styled("  Sa", Style::default().fg(theme.fg_dim)),
-        Span::styled("  Su", Style::default().fg(theme.fg_dim)),
-    ]);
+    let headers = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+        .map(|s| format!("{s:>cell$}"))
+        .concat();
+    let header_y = inner.y + 1 + gap * 2;
     f.render_widget(
-        Paragraph::new(headers),
-        Rect::new(inner.x, inner.y + 3, inner.width, 1),
+        Line::styled(headers, Style::default().fg(theme.fg_dim)).centered(),
+        calendar_row(header_y),
     );
 
     let first = NaiveDate::from_ymd_opt(state.year, state.month, 1).unwrap();
@@ -509,12 +416,12 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
         let mut spans = Vec::new();
         for wd in 0..7usize {
             if (week == 0 && wd < weekday_offset) || day > dim {
-                spans.push(Span::raw("    "));
+                spans.push(Span::raw(" ".repeat(cell)));
             } else {
                 let date = NaiveDate::from_ymd_opt(state.year, state.month, day).unwrap();
                 let is_selected = date == state.selected;
                 let is_today = date == today;
-                let text = format!("{:>4}", day);
+                let text = format!("{day:>cell$}");
                 let style = if is_selected {
                     Style::default()
                         .bg(theme.accent)
@@ -532,133 +439,43 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
             }
         }
         f.render_widget(
-            Paragraph::new(Line::from(spans)),
-            Rect::new(inner.x, inner.y + 4 + week, inner.width, 1),
+            Line::from(spans).centered(),
+            calendar_row(header_y + 1 + week),
         );
     }
 
-    let hint_y = inner.y + inner.height.saturating_sub(2);
-    let hints = Line::from(vec![
-        Span::styled(" t", Style::default().fg(theme.key_hint)),
-        Span::styled(":Today ", Style::default().fg(theme.fg_dim)),
-        Span::styled("\u{23ce}", Style::default().fg(theme.key_hint)),
-        Span::styled(":Pick ", Style::default().fg(theme.fg_dim)),
-        Span::styled("Bs", Style::default().fg(theme.key_hint)),
-        Span::styled(":Clear ", Style::default().fg(theme.fg_dim)),
-        Span::styled("Esc", Style::default().fg(theme.key_hint)),
-        Span::styled(":Back", Style::default().fg(theme.fg_dim)),
-    ]);
-    f.render_widget(
-        Paragraph::new(hints),
-        Rect::new(inner.x, hint_y, inner.width, 1),
+    editor::hints(
+        f,
+        calendar_row(inner.bottom() - 1),
+        theme,
+        &[
+            ("⏎", "pick"),
+            ("Esc", "back"),
+            ("t", "today"),
+            ("Bs", "clear"),
+        ],
     );
 }
 
 // --- Label Picker Dialog ---
 
 pub fn draw_label_picker(f: &mut Frame, app: &App, state: &LabelPickerState) {
-    let theme = app.theme;
-
-    if let Some(ref creating) = state.creating {
+    editor::draw_labels(f, app, state);
+    if let Some(creating) = &state.creating {
+        editor::dim(f, editor::picker_area(f.area(), true));
         draw_label_create(f, app, creating);
-        return;
     }
-
-    let item_count = app.data.labels.len() as u16;
-    let height = (item_count + 6).clamp(8, 18);
-    let area = centered_rect(44, height, f.area());
-    f.render_widget(Clear, area);
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.input_border))
-        .title(" Labels ")
-        .title_style(
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )
-        .style(Style::default().bg(theme.bg));
-
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
-    if app.data.labels.is_empty() {
-        f.render_widget(
-            Paragraph::new(Span::styled(
-                "  No labels yet. Press 'n' to create one.",
-                Style::default().fg(theme.fg_dim),
-            )),
-            Rect::new(inner.x, inner.y + 1, inner.width, 1),
-        );
-    } else {
-        for (i, label) in app.data.labels.iter().enumerate() {
-            if i as u16 >= inner.height.saturating_sub(3) {
-                break;
-            }
-            let is_selected = i == state.index;
-            let is_assigned = state.assigned.contains(&label.id);
-            let marker = if is_selected { "\u{25b8} " } else { "  " };
-            let checkbox = if is_assigned {
-                "\u{2611} "
-            } else {
-                "\u{2610} "
-            };
-            let (r, g, b) = label_color_rgb(&label.color);
-
-            let line = Line::from(vec![
-                Span::styled(marker, Style::default().fg(theme.cursor_marker)),
-                Span::styled(
-                    checkbox,
-                    Style::default().fg(if is_assigned {
-                        theme.success
-                    } else {
-                        theme.fg_dim
-                    }),
-                ),
-                Span::styled("\u{25cf} ", Style::default().fg(Color::Rgb(r, g, b))),
-                Span::styled(label.name.as_str(), Style::default().fg(theme.fg)),
-            ]);
-            let bg = if is_selected {
-                Style::default().bg(theme.bg_selected)
-            } else {
-                Style::default()
-            };
-            f.render_widget(
-                Paragraph::new(line).style(bg),
-                Rect::new(inner.x, inner.y + 1 + i as u16, inner.width, 1),
-            );
-        }
-    }
-
-    let hy = inner.y + inner.height.saturating_sub(2);
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled(" Sp", Style::default().fg(theme.key_hint)),
-            Span::styled(" toggle  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("n", Style::default().fg(theme.key_hint)),
-            Span::styled(" new  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("d", Style::default().fg(theme.key_hint)),
-            Span::styled(" del  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("^S", Style::default().fg(theme.key_hint)),
-            Span::styled("/", Style::default().fg(theme.fg_dim)),
-            Span::styled("\u{23ce}", Style::default().fg(theme.key_hint)),
-            Span::styled(" done", Style::default().fg(theme.fg_dim)),
-        ])),
-        Rect::new(inner.x, hy, inner.width, 1),
-    );
 }
 
 fn draw_label_create(f: &mut Frame, app: &App, state: &crate::app::LabelCreateState) {
     let theme = app.theme;
     let area = centered_rect(44, 11, f.area());
-    f.render_widget(Clear, area);
+    editor::surface(f, area, theme);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.input_border))
+        .border_style(Style::default().fg(theme.accent))
         .title(" New Label ")
         .title_style(
             Style::default()
@@ -685,17 +502,18 @@ fn draw_label_create(f: &mut Frame, app: &App, state: &crate::app::LabelCreateSt
         Paragraph::new(Span::styled("  Name", ns)),
         Rect::new(inner.x, inner.y + 1, inner.width, 1),
     );
-    f.render_widget(
-        Paragraph::new(Span::styled(
-            format!("  {}", state.name.text),
-            Style::default().fg(theme.detail_value),
-        ))
-        .style(if state.active_field == LabelCreateField::Name {
-            Style::default().bg(theme.bg_selected)
+    let focused = state.active_field == LabelCreateField::Name;
+    let style = Style::default().fg(theme.detail_value);
+    editor::input(
+        f,
+        Rect::new(inner.x + 2, inner.y + 2, inner.width - 4, 1),
+        &state.name,
+        focused,
+        if focused {
+            style.bg(theme.bg_selected)
         } else {
-            Style::default()
-        }),
-        Rect::new(inner.x, inner.y + 2, inner.width, 1),
+            style
+        },
     );
 
     // Color
@@ -741,148 +559,12 @@ fn draw_label_create(f: &mut Frame, app: &App, state: &crate::app::LabelCreateSt
         Rect::new(inner.x, inner.y + 6, inner.width, 1),
     );
 
-    if state.active_field == LabelCreateField::Name {
-        f.set_cursor_position((inner.x + 2 + state.name.cursor as u16, inner.y + 2));
-    }
-
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("  ^S", Style::default().fg(theme.key_hint)),
-            Span::styled("/", Style::default().fg(theme.fg_dim)),
-            Span::styled("\u{23ce}", Style::default().fg(theme.key_hint)),
-            Span::styled(" save  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("Tab/↑↓", Style::default().fg(theme.key_hint)),
-            Span::styled(" field  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("Esc", Style::default().fg(theme.key_hint)),
-            Span::styled(" cancel", Style::default().fg(theme.fg_dim)),
-        ])),
-        Rect::new(inner.x, inner.y + 8, inner.width, 1),
+    editor::hints(
+        f,
+        Rect::new(inner.x + 1, inner.y + 8, inner.width - 2, 1),
+        theme,
+        &[("Enter", "save"), ("Tab", "field"), ("Esc", "cancel")],
     );
-}
-
-// --- Checklist Editor Dialog ---
-
-pub fn draw_checklist_editor(f: &mut Frame, app: &App, state: &ChecklistEditorState) {
-    let theme = app.theme;
-    let item_count = state.items.len() as u16;
-    let height = (item_count + 6).clamp(8, 20);
-    let area = centered_rect(50, height, f.area());
-    f.render_widget(Clear, area);
-
-    let done_count = state.items.iter().filter(|i| i.done).count();
-    let total = state.items.len();
-    let title_text = if total > 0 {
-        format!(" Checklist ({}/{}) ", done_count, total)
-    } else {
-        " Checklist ".to_string()
-    };
-
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(theme.input_border))
-        .title(title_text)
-        .title_style(
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )
-        .style(Style::default().bg(theme.bg));
-
-    let inner = block.inner(area);
-    f.render_widget(block, area);
-
-    if state.items.is_empty() {
-        f.render_widget(
-            Paragraph::new(Span::styled(
-                "  No items yet. Press 'n' to add one.",
-                Style::default().fg(theme.fg_dim),
-            )),
-            Rect::new(inner.x, inner.y + 1, inner.width, 1),
-        );
-    } else {
-        for (i, item) in state.items.iter().enumerate() {
-            if i as u16 >= inner.height.saturating_sub(3) {
-                break;
-            }
-            let is_selected = i == state.index;
-            let marker = if is_selected { "\u{25b8} " } else { "  " };
-            let checkbox = if item.done { "\u{2611} " } else { "\u{2610} " };
-            let check_color = if item.done {
-                theme.success
-            } else {
-                theme.fg_dim
-            };
-
-            let is_editing = is_selected && state.editing.is_some();
-            let display_text = if is_editing {
-                state.editing.as_ref().unwrap().text.as_str()
-            } else {
-                item.text.as_str()
-            };
-            let text_style = if is_editing {
-                Style::default().fg(theme.detail_value)
-            } else if item.done {
-                Style::default()
-                    .fg(theme.fg_dim)
-                    .add_modifier(Modifier::CROSSED_OUT)
-            } else {
-                Style::default().fg(theme.fg)
-            };
-
-            let line = Line::from(vec![
-                Span::styled(marker, Style::default().fg(theme.cursor_marker)),
-                Span::styled(checkbox, Style::default().fg(check_color)),
-                Span::styled(display_text, text_style),
-            ]);
-            let bg = if is_selected {
-                Style::default().bg(theme.bg_selected)
-            } else {
-                Style::default()
-            };
-            let row_y = inner.y + 1 + i as u16;
-            f.render_widget(
-                Paragraph::new(line).style(bg),
-                Rect::new(inner.x, row_y, inner.width, 1),
-            );
-
-            if is_editing {
-                let cx = inner.x + 2 + 2 + state.editing.as_ref().unwrap().cursor as u16;
-                f.set_cursor_position((cx, row_y));
-            }
-        }
-    }
-
-    let hy = inner.y + inner.height.saturating_sub(2);
-    if state.editing.is_some() {
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(" \u{23ce}", Style::default().fg(theme.key_hint)),
-                Span::styled(" confirm  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("Esc", Style::default().fg(theme.key_hint)),
-                Span::styled(" cancel", Style::default().fg(theme.fg_dim)),
-            ])),
-            Rect::new(inner.x, hy, inner.width, 1),
-        );
-    } else {
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(" Sp", Style::default().fg(theme.key_hint)),
-                Span::styled(" toggle  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("n", Style::default().fg(theme.key_hint)),
-                Span::styled(" new  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("e", Style::default().fg(theme.key_hint)),
-                Span::styled(" edit  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("d", Style::default().fg(theme.key_hint)),
-                Span::styled(" del  ", Style::default().fg(theme.fg_dim)),
-                Span::styled("^S", Style::default().fg(theme.key_hint)),
-                Span::styled("/", Style::default().fg(theme.fg_dim)),
-                Span::styled("Esc", Style::default().fg(theme.key_hint)),
-                Span::styled(" done", Style::default().fg(theme.fg_dim)),
-            ])),
-            Rect::new(inner.x, hy, inner.width, 1),
-        );
-    }
 }
 
 // --- Search Dialog ---
@@ -891,11 +573,11 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
     let theme = app.theme;
     let today = Local::now().date_naive();
 
-    let width = (f.area().width * 70 / 100).max(50).min(76);
-    let height = (f.area().height * 70 / 100).max(12).min(30);
+    let width = (u32::from(f.area().width) * 70 / 100).clamp(50, 76) as u16;
+    let height = (u32::from(f.area().height) * 70 / 100).clamp(12, 30) as u16;
     let area = centered_rect(width, height, f.area());
 
-    f.render_widget(Clear, area);
+    editor::surface(f, area, theme);
 
     let block = Block::default()
         .borders(Borders::ALL)
@@ -904,8 +586,7 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
         .title(" Search ")
         .title_style(
             Style::default()
-                .bg(theme.accent)
-                .fg(theme.project_count_fg)
+                .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )
         .style(Style::default().bg(theme.bg));
@@ -918,18 +599,24 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
     }
 
     // Search input
-    let input_line = Line::from(vec![
-        Span::styled("  \u{25b8} ", Style::default().fg(theme.accent)),
-        Span::styled(
-            state.query.text.as_str(),
-            Style::default().fg(theme.detail_value),
-        ),
-    ]);
+    let input_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
     f.render_widget(
-        Paragraph::new(input_line).style(Style::default().bg(theme.bg_selected)),
-        Rect::new(inner.x, inner.y + 1, inner.width, 1),
+        Block::default().style(Style::default().bg(theme.bg_selected)),
+        input_area,
     );
-    f.set_cursor_position((inner.x + 4 + state.query.text.len() as u16, inner.y + 1));
+    f.render_widget(
+        Span::styled("  ▸ ", Style::default().fg(theme.accent)),
+        input_area,
+    );
+    editor::input(
+        f,
+        Rect::new(inner.x + 4, inner.y + 1, inner.width - 4, 1),
+        &state.query,
+        true,
+        Style::default()
+            .fg(theme.detail_value)
+            .bg(theme.bg_selected),
+    );
 
     // Results
     let results_y = inner.y + 3;
@@ -1073,16 +760,11 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
 
     // Hints
     let hy = inner.y + inner.height.saturating_sub(1);
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("  \u{2191}\u{2193}", Style::default().fg(theme.key_hint)),
-            Span::styled(" navigate  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("\u{23ce}", Style::default().fg(theme.key_hint)),
-            Span::styled(" jump to  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("Esc", Style::default().fg(theme.key_hint)),
-            Span::styled(" close", Style::default().fg(theme.fg_dim)),
-        ])),
-        Rect::new(inner.x, hy, inner.width, 1),
+    editor::hints(
+        f,
+        Rect::new(inner.x + 1, hy, inner.width.saturating_sub(2), 1),
+        theme,
+        &[("Esc", "close"), ("Enter", "open"), ("↑↓", "navigate")],
     );
 }
 
@@ -1091,12 +773,12 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
 pub fn draw_confirm_delete(f: &mut Frame, app: &App, target: &DeleteTarget) {
     let theme = app.theme;
     let area = centered_rect(46, 7, f.area());
-    f.render_widget(Clear, area);
+    editor::surface(f, area, theme);
 
     let (title, msg1, msg2) = match target {
         DeleteTarget::Task { title, .. } => {
-            let display = if title.len() > 30 {
-                format!("{}...", &title[..27])
+            let display = if title.chars().count() > 30 {
+                format!("{}...", title.chars().take(27).collect::<String>())
             } else {
                 title.clone()
             };
@@ -1134,28 +816,22 @@ pub fn draw_confirm_delete(f: &mut Frame, app: &App, target: &DeleteTarget) {
         );
     }
 
-    f.render_widget(
-        Paragraph::new(Line::from(vec![
-            Span::styled("  y", Style::default().fg(theme.key_hint)),
-            Span::styled(" confirm  ", Style::default().fg(theme.fg_dim)),
-            Span::styled("n", Style::default().fg(theme.key_hint)),
-            Span::styled(" cancel", Style::default().fg(theme.fg_dim)),
-        ])),
-        Rect::new(
-            inner.x,
-            inner.y + inner.height.saturating_sub(1),
-            inner.width,
-            1,
-        ),
-    );
+    if inner.width >= 2 && inner.height > 0 {
+        editor::hints(
+            f,
+            Rect::new(inner.x + 1, inner.bottom() - 1, inner.width - 2, 1),
+            theme,
+            &[("y", "delete"), ("n/Esc", "cancel")],
+        );
+    }
 }
 
 // --- Help Dialog ---
 
 pub fn draw_help(f: &mut Frame, app: &App) {
     let theme = app.theme;
-    let area = centered_rect(56, 26, f.area());
-    f.render_widget(Clear, area);
+    let area = centered_rect(64, 34, f.area());
+    editor::surface(f, area, theme);
 
     let block = Block::default()
         .borders(Borders::ALL)
