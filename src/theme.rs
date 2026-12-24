@@ -4,6 +4,7 @@ use ratatui::style::Color;
 pub struct Theme {
     pub name: &'static str,
     pub bg: Color,
+    pub bg_card: Color,
     pub bg_selected: Color,
     pub bg_running: Color,
     pub bg_running_selected: Color,
@@ -29,6 +30,7 @@ pub struct Theme {
 pub static TOKYO_NIGHT: Theme = Theme {
     name: "tokyo-night",
     bg: Color::Rgb(0x1d, 0x20, 0x2f),
+    bg_card: Color::Rgb(0x25, 0x29, 0x3c),
     bg_selected: Color::Rgb(0x2f, 0x33, 0x54),
     bg_running: Color::Rgb(0x24, 0x32, 0x4a),
     bg_running_selected: Color::Rgb(0x2f, 0x42, 0x66),
@@ -54,6 +56,7 @@ pub static TOKYO_NIGHT: Theme = Theme {
 pub static CATPPUCCIN_MOCHA: Theme = Theme {
     name: "catppuccin-mocha",
     bg: Color::Rgb(0x1e, 0x1e, 0x2e),
+    bg_card: Color::Rgb(0x2a, 0x2a, 0x3c),
     bg_selected: Color::Rgb(0x31, 0x32, 0x44),
     bg_running: Color::Rgb(0x2b, 0x37, 0x4d),
     bg_running_selected: Color::Rgb(0x35, 0x44, 0x61),
@@ -79,6 +82,7 @@ pub static CATPPUCCIN_MOCHA: Theme = Theme {
 pub static CATPPUCCIN_LATTE: Theme = Theme {
     name: "catppuccin-latte",
     bg: Color::Rgb(0xef, 0xf1, 0xf5),
+    bg_card: Color::Rgb(0xdd, 0xe1, 0xe9),
     bg_selected: Color::Rgb(0xcc, 0xd0, 0xda),
     bg_running: Color::Rgb(0xd9, 0xe4, 0xf2),
     bg_running_selected: Color::Rgb(0xc4, 0xd8, 0xef),
@@ -104,6 +108,7 @@ pub static CATPPUCCIN_LATTE: Theme = Theme {
 pub static DRACULA: Theme = Theme {
     name: "dracula",
     bg: Color::Rgb(0x28, 0x2a, 0x36),
+    bg_card: Color::Rgb(0x35, 0x37, 0x46),
     bg_selected: Color::Rgb(0x44, 0x47, 0x5a),
     bg_running: Color::Rgb(0x34, 0x3f, 0x58),
     bg_running_selected: Color::Rgb(0x45, 0x52, 0x70),
@@ -129,6 +134,7 @@ pub static DRACULA: Theme = Theme {
 pub static GRUVBOX_DARK: Theme = Theme {
     name: "gruvbox-dark",
     bg: Color::Rgb(0x28, 0x28, 0x28),
+    bg_card: Color::Rgb(0x35, 0x32, 0x30),
     bg_selected: Color::Rgb(0x3c, 0x38, 0x36),
     bg_running: Color::Rgb(0x2f, 0x3f, 0x4f),
     bg_running_selected: Color::Rgb(0x3b, 0x4d, 0x63),
@@ -154,6 +160,7 @@ pub static GRUVBOX_DARK: Theme = Theme {
 pub static NORD: Theme = Theme {
     name: "nord",
     bg: Color::Rgb(0x2e, 0x34, 0x40),
+    bg_card: Color::Rgb(0x37, 0x3e, 0x4c),
     bg_selected: Color::Rgb(0x3b, 0x42, 0x52),
     bg_running: Color::Rgb(0x33, 0x46, 0x64),
     bg_running_selected: Color::Rgb(0x3f, 0x56, 0x7a),
@@ -179,6 +186,7 @@ pub static NORD: Theme = Theme {
 pub static SOLARIZED_LIGHT: Theme = Theme {
     name: "solarized-light",
     bg: Color::Rgb(0xfd, 0xf6, 0xe3),
+    bg_card: Color::Rgb(0xf1, 0xeb, 0xda),
     bg_selected: Color::Rgb(0xee, 0xe8, 0xd5),
     bg_running: Color::Rgb(0xe1, 0xea, 0xf1),
     bg_running_selected: Color::Rgb(0xd4, 0xe0, 0xec),
@@ -204,6 +212,7 @@ pub static SOLARIZED_LIGHT: Theme = Theme {
 pub static ROSE_PINE_DAWN: Theme = Theme {
     name: "rose-pine-dawn",
     bg: Color::Rgb(0xfa, 0xf4, 0xed),
+    bg_card: Color::Rgb(0xf0, 0xe8, 0xe1),
     bg_selected: Color::Rgb(0xf2, 0xe9, 0xe1),
     bg_running: Color::Rgb(0xe4, 0xeb, 0xf0),
     bg_running_selected: Color::Rgb(0xda, 0xe3, 0xeb),

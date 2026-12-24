@@ -45,6 +45,37 @@ fn render(app: &App, w: u16, h: u16) -> String {
 }
 
 #[test]
+fn unselected_cards_use_a_distinct_theme_surface() {
+    for name in [
+        "tokyo-night",
+        "catppuccin-mocha",
+        "catppuccin-latte",
+        "dracula",
+        "gruvbox-dark",
+        "nord",
+        "solarized-light",
+        "rose-pine-dawn",
+    ] {
+        let mut app = editor(TaskField::Title);
+        app.input_mode = InputMode::Normal;
+        app.theme = crate::theme::by_name(name);
+        app.data.tasks.push(Task::new("Unselected card".into()));
+        let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        terminal.draw(|f| draw(f, &app)).unwrap();
+        let cell = terminal
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .find(|c| c.symbol() == "U")
+            .unwrap();
+        assert_eq!(cell.bg, app.theme.bg_card, "{name}");
+        assert_ne!(cell.bg, app.theme.bg, "{name}");
+        assert_ne!(cell.bg, app.theme.bg_selected, "{name}");
+    }
+}
+
+#[test]
 fn board_shows_running_background_and_completed_age() {
     let mut app = editor(TaskField::Title);
     app.input_mode = InputMode::Normal;

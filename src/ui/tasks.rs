@@ -280,7 +280,7 @@ fn render_task_card(f: &mut Frame, app: &App, task: &Task, area: Rect, selected:
         (true, false, _) => theme.bg_running,
         (false, true, _) => theme.bg_selected,
         (false, false, true) => theme.bg,
-        _ => theme.header_bg,
+        _ => theme.bg_card,
     };
     let block = Block::default()
         .padding(Padding::new(1, 1, 1, 1))
