@@ -18,6 +18,7 @@ jobs:
     name: Build — ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         include:
           - name: Linux x86_64
@@ -55,11 +56,11 @@ jobs:
 
       - name: Build (cross)
         if: matrix.use_cross
-        run: cross build --release --target ${{ matrix.target }}
+        run: cross build --release --locked --target ${{ matrix.target }}
 
       - name: Build (cargo)
         if: "!matrix.use_cross"
-        run: cargo build --release --target ${{ matrix.target }}
+        run: cargo build --release --locked --target ${{ matrix.target }}
 
       - name: Rename binary
         run: mv target/${{ matrix.target }}/release/crossoff ${{ matrix.artifact }}
@@ -70,19 +71,17 @@ jobs:
           name: ${{ matrix.artifact }}
           path: ${{ matrix.artifact }}
 
-  release:
-    name: Create Release
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v5
-        with:
-          merge-multiple: true
-
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          name: "Release ${{ github.ref_name }}"
-          files: crossoff-*
-          generate_release_notes: true
+      - name: Publish this platform without waiting for other runners
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ matrix.artifact }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null; then
+            # Another platform may win the race to create the same release.
+            gh release create "$tag" --verify-tag --title "Release $tag" --generate-notes \
+              || gh release view "$tag" >/dev/null
+          fi
+          gh release upload "$tag" "$ASSET" --clobber
