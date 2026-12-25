@@ -32,7 +32,7 @@ jobs:
             use_cross: true
 
           - name: macOS ARM64
-            os: macos-14
+            os: macos-latest
             target: aarch64-apple-darwin
             artifact: crossoff-macos-aarch64
 
