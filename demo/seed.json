@@ -46,7 +46,7 @@
     {
       "id": "33333333-4444-4555-8666-777777777777",
       "project_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-      "title": "Refresh documentation screenshots",
+      "title": "Update README screenshots",
       "description": "Make sure the public README reflects the new board-first workflow.",
       "due_date": null,
       "done": false,

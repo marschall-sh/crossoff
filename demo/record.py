@@ -1,4 +1,4 @@
-"""Run from the repo root via `vhs demo/demo.tape` after a release build."""
+"""Capture the real terminal UI for demo/render.sh using disposable task data."""
 import datetime as dt
 import errno
 import fcntl
@@ -48,10 +48,12 @@ def record(root):
 
     def drag(start, end):
         send(f'\033[<0;{start};9M', 0.1)
-        for i in range(1, 25):
-            x = round(start + (end-start) * i / 24)
-            y = 9 + round(i * (24-i) / 32)
-            send(f'\033[<32;{x};{y}M', 0.05)
+        for i in range(1, 37):
+            t = i / 36
+            progress = t * t * (3 - 2 * t)
+            x = round(start + (end - start) * progress)
+            y = 9 + round(16 * progress * (1 - progress))
+            send(f'\033[<32;{x};{y}M', 1 / 30)
         send(f'\033[<0;{end};9m', 1.2)
 
     middle = cols // 2

@@ -1,11 +1,12 @@
-Output demo/demo.gif
-Output demo/demo.mp4
+# Run with demo/render.sh to encode both the website MP4 and the README GIF.
+Output target/demo-frames/
 
-Set Width 1400
-Set Height 820
-Set FontSize 16
-Set Padding 20
-Set Framerate 24
+Set Width 2560
+Set Height 1440
+Set FontSize 32
+Set Padding 16
+Set Theme { "name": "crossoff", "background": "#1d202f", "foreground": "#c0caf5", "cursor": "#7aa2f7" }
+Set Framerate 30
 Set TypingSpeed 10ms
 
 Hide
