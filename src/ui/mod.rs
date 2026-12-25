@@ -101,6 +101,14 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let bg = Block::default().style(Style::default().bg(theme.header_bg));
     f.render_widget(bg, bar_area);
 
+    if let Some(message) = &app.storage_error {
+        f.render_widget(
+            Paragraph::new(message.as_str()).style(Style::default().fg(theme.error)),
+            bar_area,
+        );
+        return;
+    }
+
     // Task stats
     let tasks = app.tasks_for_selected_project();
     let active_count = tasks.iter().filter(|t| !t.done).count();

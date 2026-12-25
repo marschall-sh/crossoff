@@ -2,11 +2,7 @@ use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-fn now_utc() -> DateTime<Utc> {
-    Utc::now()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Label {
     pub id: Uuid,
     pub name: String,
@@ -23,7 +19,7 @@ impl Label {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ChecklistItem {
     pub id: Uuid,
     pub text: String,
@@ -40,7 +36,7 @@ impl ChecklistItem {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimeSession {
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
@@ -68,7 +64,7 @@ impl Default for TaskLane {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Task {
     pub id: Uuid,
     pub title: String,
@@ -79,7 +75,7 @@ pub struct Task {
     #[serde(default)]
     pub lane: TaskLane,
     pub created_at: DateTime<Utc>,
-    #[serde(default = "now_utc")]
+    #[serde(default)]
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
     pub label_ids: Vec<Uuid>,
@@ -116,7 +112,7 @@ impl Task {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct AppData {
     pub tasks: Vec<Task>,
     #[serde(default)]

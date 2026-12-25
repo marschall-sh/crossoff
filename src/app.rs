@@ -382,6 +382,9 @@ pub enum InputMode {
 // --- App ---
 
 pub struct App {
+    pub(crate) store: store::Store,
+    pub(crate) last_check: Instant,
+    pub storage_error: Option<String>,
     pub mouse: crate::mouse::Mouse,
     pub mouse_enabled: bool,
     pub data: AppData,
@@ -398,15 +401,14 @@ pub struct App {
 
 impl App {
     pub fn new() -> anyhow::Result<Self> {
-        let config = config::load();
+        let config = config::load()?;
         let theme = theme::by_name(&config.theme);
-        let mut data = store::load()?;
-
-        for task in &mut data.tasks {
-            task.lane = if task.done { TaskLane::Done } else { task.lane };
-        }
+        let (store, data) = store::Store::open(&config)?;
 
         let app = Self {
+            store,
+            last_check: Instant::now(),
+            storage_error: None,
             mouse: Default::default(),
             mouse_enabled: config.mouse,
             data,
@@ -423,17 +425,38 @@ impl App {
         Ok(app)
     }
 
-    pub fn save(&self) -> anyhow::Result<()> {
-        store::save(&self.data)
+    pub fn save(&mut self) -> anyhow::Result<()> {
+        let result = self.store.save(&self.data);
+        self.storage_error = result.as_ref().err().map(|e| format!("Not saved: {e:#}"));
+        result
     }
 
     pub fn tick(&mut self) {
-        let now = Utc::now();
+        // Never replace a draft, a delete confirmation or a drag target.
+        if self.last_check.elapsed() >= Duration::from_secs(3)
+            && matches!(self.input_mode, InputMode::Normal)
+            && self.active_pane == ActivePane::Tasks
+            && self.mouse.dragged_card().is_none()
+        {
+            self.last_check = Instant::now();
+            match self.store.refresh(&self.data) {
+                Ok(Some(data)) => {
+                    let selected = self.selected_task_id();
+                    self.mouse.cancel();
+                    self.data = data;
+                    self.task_index = self
+                        .tasks_for_lane(self.task_lane)
+                        .iter()
+                        .position(|t| Some(t.id) == selected)
+                        .unwrap_or(0);
+                    self.storage_error = None;
+                }
+                Ok(None) => {}
+                Err(e) => self.storage_error = Some(format!("Sync: {e:#}")),
+            }
+        }
         let before = self.data.tasks.len();
-        self.data.tasks.retain(|t| match t.done_at {
-            Some(done_at) => now.signed_duration_since(done_at).num_seconds() < 24 * 3600,
-            None => true,
-        });
+        self.store.expire(&mut self.data, Utc::now());
         if self.data.tasks.len() != before {
             self.clamp_task_index();
             let _ = self.save();
@@ -836,8 +859,10 @@ impl App {
                     stop_running_session(task, now);
                     task.time_sessions.push(TimeSession::new_started());
                 }
-            } else {
+            } else if task.time_sessions.iter().any(|s| s.ended_at.is_none()) {
                 stop_running_session(task, now);
+            } else {
+                continue;
             }
             task.updated_at = now;
         }
@@ -1246,12 +1271,19 @@ impl App {
         if let Some((title, description, due_date, label_ids, checklist, editing_id)) = task_data {
             if let Some(id) = editing_id {
                 if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
-                    task.title = title;
-                    task.description = description;
-                    task.due_date = due_date;
-                    task.label_ids = label_ids;
-                    task.checklist = checklist;
-                    task.updated_at = Utc::now();
+                    if task.title != title
+                        || task.description != description
+                        || task.due_date != due_date
+                        || task.label_ids != label_ids
+                        || task.checklist != checklist
+                    {
+                        task.title = title;
+                        task.description = description;
+                        task.due_date = due_date;
+                        task.label_ids = label_ids;
+                        task.checklist = checklist;
+                        task.updated_at = Utc::now();
+                    }
                 }
             } else {
                 let mut task = Task::new(title);

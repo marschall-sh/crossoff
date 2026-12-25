@@ -9,8 +9,24 @@ fn key(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
+#[test]
+fn timer_and_unchanged_editor_do_not_dirty_unrelated_tasks() {
+    let mut app = editor(TaskField::Title);
+    let original = app.data.tasks[0].clone();
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    assert_eq!(app.data.tasks[0], original);
+    let other = Task::new("other".into());
+    app.data.tasks.push(other.clone());
+    key(&mut app, KeyCode::Char('t'));
+    assert_eq!(app.data.tasks[0].time_sessions.len(), 1);
+    assert_eq!(app.data.tasks[1], other);
+}
+
 fn editor(field: TaskField) -> App {
     let mut app = App {
+        store: crate::store::Store::memory(),
+        storage_error: None,
+        last_check: std::time::Instant::now(),
         data: AppData::default(),
         active_pane: ActivePane::Tasks,
         task_index: 0,

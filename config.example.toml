@@ -13,9 +13,14 @@ mouse = true
 # data_dir = "/absolute/path/to/crossoff-data"
 # data_dir = "/absolute/path/to/crossoff-data/data.json"
 
-# Storage format. Object storage is the default and recommended format.
-# Each task is saved separately, which is safer for OwnCloud and other synced folders.
+# Default local format: a separate file for each task.
 storage = "objects"
+
+# Sharing via ownCloud (experimental): run crossoff --init-journal NEW_DIR
+# on ONE device first. After sync, replace the storage line above and
+# set data_dir to the absolute path of the new directory on this device.
+# storage = "journal"
+# data_dir = "/home/alex/ownCloud/crossoff-shared"
 
 # Legacy compatibility only: use a single data.json file.
 # storage = "single-file"

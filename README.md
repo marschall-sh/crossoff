@@ -95,7 +95,7 @@ theme = "tokyo-night"
 mouse = true
 
 # Optional custom storage path.
-# Can be either a directory or a full .json file path.
+# Use a directory unless storage = "single-file".
 # data_dir = "/absolute/path/to/crossoff-data"
 # data_dir = "/absolute/path/to/crossoff-data/data.json"
 ```
@@ -106,18 +106,32 @@ Available themes:
 
 ## Storage
 
-Default data path:
+By default, crossoff uses `$XDG_DATA_HOME/crossoff` or `~/.local/share/crossoff`.
 
-- `~/.local/share/crossoff/data.json`
-- or `XDG_DATA_HOME/crossoff/data.json`
+- `storage = "objects"` (default): one JSON file per task and label. Existing `data.json` is imported with a `data.json.migrated-backup` copy. Saves only touch local changes, but two offline edits to one file can still conflict.
+- `storage = "single-file"`: legacy local `data.json`, with a backup. Don't share this file between devices.
+- `storage = "journal"` (experimental): for an ownCloud folder on multiple machines, including when a sync client starts late. Each save adds a uniquely named file. No server setup or credentials in crossoff.
 
-Storage uses sync-safe task files by default:
+### Share a board with ownCloud
 
-- `storage = "objects"` stores each task in an individual JSON file, avoiding whole-board overwrites when devices add or change different tasks offline
-- this format writes 7-day tombstones for deleted and expired Done tasks, preventing stale devices from reviving them
-- on first use, an existing `data.json` is migrated to `tasks/` and `labels/`, while `data.json.migrated-backup` is retained
-- before sharing a folder, upgrade every device to a compatible crossoff version; let the first migration sync fully before starting crossoff on another device
-- `storage = "single-file"` remains available only for legacy `data.json` compatibility
+1. Build this version on **both** machines. Close crossoff, finish syncing, back up your board, and reconcile any existing conflict copies. Pick the machine with the correct board.
+2. On that machine only, **before changing your config**, export the configured board to a **new** directory under ownCloud:
+
+   ```sh
+   crossoff --init-journal "$HOME/ownCloud/crossoff-shared"
+   ```
+
+   Check the reported counts. The source stays in place. Wait for the new folder to sync; keep its entire contents available offline. Don't initialize the second device.
+3. On each machine, set the local absolute path in `~/.config/crossoff/config.toml`:
+
+   ```toml
+   storage = "journal"
+   data_dir = "/home/alex/ownCloud/crossoff-shared"
+   ```
+
+After setup you can start crossoff first. The board checks for new files every three seconds, pausing in dialogs, details and drags. A stopped ownCloud client still means **stale information** until it syncs. Different fields of a task merge; competing edits to the same field have one deterministic winner, not necessarily the latest by wall time. Explicit deletion beats editing.
+
+Done tasks disappear after 24 hours. In objects and journal modes this hides them without deleting shared data. Tombstones and journal history are retained, including deleted content in the journal. **Do not prune individual files.** See [storage research, tests and rollback](docs/shared-storage.md).
 
 ## License
 

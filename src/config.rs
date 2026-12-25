@@ -6,6 +6,7 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum StorageMode {
+    Journal,
     SingleFile,
     Objects,
 }
@@ -25,7 +26,7 @@ pub struct Config {
     /// Optional absolute path for crossoff data directory.
     #[serde(default)]
     pub data_dir: Option<String>,
-    /// Storage format. Object storage is the default sync-safe format.
+    /// Storage format. Use journal for offline sharing.
     #[serde(default)]
     pub storage: StorageMode,
 }
@@ -59,16 +60,16 @@ fn config_dir() -> PathBuf {
     }
 }
 
-pub fn load() -> Config {
+pub fn load() -> anyhow::Result<Config> {
+    use anyhow::Context;
     let path = config_dir().join("config.toml");
-    if path.exists() {
-        if let Ok(contents) = fs::read_to_string(&path) {
-            if let Ok(config) = toml::from_str(&contents) {
-                return config;
-            }
+    match fs::read_to_string(&path) {
+        Ok(contents) => {
+            toml::from_str(&contents).with_context(|| format!("parse {}", path.display()))
         }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(e) => Err(e).with_context(|| format!("read {}", path.display())),
     }
-    Config::default()
 }
 
 #[cfg(test)]

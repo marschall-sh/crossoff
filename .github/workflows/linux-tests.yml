@@ -18,3 +18,5 @@ jobs:
       - run: cargo build --locked
       - name: Drag and drop in a Linux pseudo-terminal
         run: python3 tests/mouse_pty.py target/debug/crossoff
+      - name: Simulate an offline edit and late sync in a Linux pseudo-terminal
+        run: python3 -B tests/journal_pty.py target/debug/crossoff
