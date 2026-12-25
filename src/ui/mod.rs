@@ -15,6 +15,7 @@ use crate::app::{ActivePane, App, InputMode};
 pub fn draw(f: &mut Frame, app: &App) {
     let theme = app.theme;
 
+    app.mouse.layer();
     let full_area = f.area();
     let bg = Block::default().style(Style::default().bg(theme.bg));
     f.render_widget(bg, full_area);
@@ -35,6 +36,9 @@ pub fn draw(f: &mut Frame, app: &App) {
 
     draw_content(f, app, chunks[0]);
     draw_status_bar(f, app, tasks::board_area(chunks[1]));
+    if !matches!(app.input_mode, InputMode::Normal) {
+        app.mouse.layer();
+    }
     let parent = match &app.input_mode {
         InputMode::TaskEdit(s) => Some(s),
         InputMode::DatePicker(s) => Some(&s.task_state),
@@ -51,6 +55,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         editor::dim(f, full_area);
         dialogs::draw_task_edit(f, app, task);
         if !matches!(app.input_mode, InputMode::TaskEdit(_)) {
+            app.mouse.layer();
             editor::dim(f, editor::task_area(full_area));
         }
     }
@@ -68,7 +73,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         InputMode::Search(state) => dialogs::draw_search(f, app, state),
         InputMode::ConfirmDelete(target) => dialogs::draw_confirm_delete(f, app, target),
         InputMode::Help => dialogs::draw_help(f, app),
-        InputMode::Normal => {}
+        InputMode::Normal => tasks::draw_drag(f, app),
     }
 }
 
@@ -79,6 +84,7 @@ fn draw_content(f: &mut Frame, app: &App, area: Rect) {
 fn draw_right_pane(f: &mut Frame, app: &App, area: Rect) {
     tasks::draw(f, app, area);
     if app.active_pane == ActivePane::Detail {
+        app.mouse.layer();
         editor::dim(f, area);
         detail::draw(f, app, area);
     }
@@ -133,42 +139,38 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
             ("e", "edit"),
             ("t", "timer"),
             ("/", "search"),
-            ("h/l", "lane"),
-            ("H/L", "move"),
             ("Space", "done"),
             ("Enter", "detail"),
+            ("H", "move ←"),
+            ("L", "move →"),
             ("p", "priority"),
+            ("d", "delete"),
+            ("h", "lane ←"),
+            ("l", "lane →"),
         ],
         ActivePane::Detail => &[
-            ("q/Esc", "back"),
-            ("?", "help"),
+            ("Esc", "back"),
             ("e", "edit"),
-            ("y/Y/c", "copy"),
-            ("↑↓", "scroll"),
+            ("y", "copy"),
+            ("Y", "markdown"),
+            ("c", "description"),
+            ("↑", "up"),
+            ("↓", "down"),
+            ("?", "help"),
         ],
     };
-    let mut hints = Vec::new();
-    let mut hint_width = 0;
-    // Leave room for the timer before optional actions on narrower terminals.
     let timer = app.running_task_summary();
     let timer_reserve = if timer.is_some() { 13 } else { 0 };
-    for &(key, desc) in actions {
-        let width = Span::raw(key).width() + 1 + Span::raw(desc).width() + 2;
-        if left_width + hint_width + width + timer_reserve + 2 > available {
-            continue;
-        }
-        hints.extend([
-            Span::styled(
-                key.to_owned(),
-                Style::default()
-                    .fg(theme.key_hint)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(format!(" {desc}  "), Style::default().fg(theme.fg_dim)),
-        ]);
-        hint_width += width;
-    }
-    let right_x = bar_area.right().saturating_sub(hint_width as u16);
+    let width = bar_area
+        .width
+        .saturating_sub(left_width as u16 + 2 + timer_reserve);
+    let right_x = editor::buttons(
+        f,
+        Rect::new(bar_area.right() - width, bar_area.y, width, 1),
+        app,
+        actions,
+        true,
+    );
     if let Some((title, seconds)) = timer {
         let time = format!(
             "{:02}:{:02}:{:02}",
@@ -207,10 +209,6 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
             );
         }
     }
-    f.render_widget(
-        Line::from(hints),
-        Rect::new(right_x, bar_area.y, hint_width as u16, 1),
-    );
 }
 
 pub fn centered_rect(width: u16, height: u16, area: Rect) -> Rect {

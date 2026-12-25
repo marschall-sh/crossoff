@@ -10,7 +10,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use super::centered_rect;
 use crate::app::{App, ChecklistEditorState, LabelPickerState, TextInput};
 use crate::model::label_color_rgb;
+use crate::mouse::Target;
 use crate::theme::Theme;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 pub(super) fn task_area(full: Rect) -> Rect {
     let width = (u32::from(full.width) * 78 / 100).clamp(64, 108) as u16;
@@ -33,27 +35,102 @@ pub(super) fn surface(f: &mut Frame, area: Rect, theme: &Theme) {
     f.render_widget(Clear, area);
 }
 
-pub(super) fn hints(f: &mut Frame, area: Rect, theme: &Theme, actions: &[(&str, &str)]) {
-    let mut spans = Vec::new();
-    let mut remaining = area.width as usize;
-    for &(key, action) in actions {
-        let width = Span::raw(key).width() + Span::raw(action).width() + 1;
-        if width > remaining {
-            continue;
+fn shortcut(key: &str) -> Target {
+    use KeyCode::*;
+    let code = match key {
+        "dd" => return Target::DeleteLine,
+        "^S" | "^G" => {
+            return Target::Button(KeyEvent::new(
+                Char(if key == "^S" { 's' } else { 'g' }),
+                KeyModifiers::CONTROL,
+            ))
         }
-        spans.push(Span::styled(key, Style::default().fg(theme.key_hint)));
-        spans.push(Span::styled(
-            format!(" {action}  "),
-            Style::default().fg(theme.fg_dim),
-        ));
-        remaining = remaining.saturating_sub(width + 2);
+        "Esc" => Esc,
+        "Enter" | "⏎" => Enter,
+        "Tab" => Tab,
+        "Sp" | "Space" => Char(' '),
+        "Bs" => Backspace,
+        "↑" => Up,
+        "↓" => Down,
+        _ => {
+            assert_eq!(key.chars().count(), 1, "unknown shortcut {key}");
+            Char(key.chars().next().unwrap())
+        }
+    };
+    Target::Button(KeyEvent::new(code, KeyModifiers::NONE))
+}
+
+pub(super) fn hints(f: &mut Frame, area: Rect, app: &App, actions: &[(&str, &str)]) {
+    buttons(f, area, app, actions, false);
+}
+
+// Return the left edge so the status bar can fit a timer beside the buttons.
+pub(super) fn buttons(
+    f: &mut Frame,
+    area: Rect,
+    app: &App,
+    actions: &[(&str, &str)],
+    right: bool,
+) -> u16 {
+    let theme = app.theme;
+    let mut used = 0;
+    let mut visible = Vec::new();
+    let pad = if area.width < 40 { "" } else { " " };
+    for &(key, label) in actions {
+        let width = (Span::raw(key).width() + Span::raw(label).width() + 1 + 2 * pad.len()) as u16;
+        let offset = used + u16::from(used > 0);
+        if offset + width <= area.width {
+            visible.push((offset, width, key, label));
+            used = offset + width;
+        }
     }
-    f.render_widget(Line::from(spans), area);
+    let x = if right { area.right() - used } else { area.x };
+    for (offset, width, key, label) in visible {
+        let rect = Rect::new(x + offset, area.y, width, 1);
+        let target = shortcut(key);
+        app.mouse.add(rect, target);
+        let (hover, pressed) = app.mouse.highlight(rect, target);
+        let bg = if pressed {
+            theme.accent
+        } else if hover {
+            theme.bg_selected
+        } else {
+            theme.bg_card
+        };
+        let style = Style::default().bg(bg);
+        let key_style = style
+            .fg(if pressed {
+                theme.project_count_fg
+            } else {
+                theme.key_hint
+            })
+            .add_modifier(Modifier::BOLD);
+        let label_style = style.fg(if pressed {
+            theme.project_count_fg
+        } else {
+            theme.fg
+        });
+        f.render_widget(
+            Line::from(vec![
+                Span::styled(format!("{pad}{key}"), key_style),
+                Span::styled(format!(" {label}{pad}"), label_style),
+            ]),
+            rect,
+        );
+    }
+    x
 }
 
 // TextInput stores byte offsets; terminal columns count display cells. Never cut a
 // wide glyph at the left edge and reserve one cell for the insertion cursor.
-pub(super) fn input(f: &mut Frame, area: Rect, value: &TextInput, active: bool, style: Style) {
+pub(super) fn input(
+    f: &mut Frame,
+    app: &App,
+    area: Rect,
+    value: &TextInput,
+    active: bool,
+    style: Style,
+) {
     if area.is_empty() {
         return;
     }
@@ -71,6 +148,7 @@ pub(super) fn input(f: &mut Frame, area: Rect, value: &TextInput, active: bool, 
         }
         f.set_cursor_position((area.x + col as u16, area.y));
     }
+    app.mouse.add(area, Target::Input(start));
     f.render_widget(Paragraph::new(&value.text[start..]).style(style), area);
 }
 
@@ -130,7 +208,7 @@ pub(super) fn draw_labels(f: &mut Frame, app: &App, state: &LabelPickerState) {
             }
         })
         .collect::<Vec<_>>();
-    draw_rows(f, app.theme, &rows, state.index, None, true, &state.page);
+    draw_rows(f, app, &rows, state.index, None, true, &state.page);
 }
 
 pub(super) fn draw_checklist(f: &mut Frame, app: &App, state: &ChecklistEditorState) {
@@ -152,7 +230,7 @@ pub(super) fn draw_checklist(f: &mut Frame, app: &App, state: &ChecklistEditorSt
     }
     draw_rows(
         f,
-        app.theme,
+        app,
         &rows,
         state.index,
         state.editing.as_ref(),
@@ -167,13 +245,14 @@ fn wrapped<'a>(text: impl Into<ratatui::text::Text<'a>>) -> Paragraph<'a> {
 
 fn draw_rows(
     f: &mut Frame,
-    theme: &Theme,
+    app: &App,
     rows: &[Row<'_>],
     selected: usize,
     editing: Option<&TextInput>,
     labels: bool,
     page: &crate::app::RowPage,
 ) {
+    let theme = app.theme;
     let area = picker_area(f.area(), labels);
     surface(f, area, theme);
     let new_item = editing.is_some() && rows.get(selected).is_some_and(|r| r.text.is_empty());
@@ -230,7 +309,7 @@ fn draw_rows(
             ("^S", "done"),
         ]
     };
-    hints(f, footer, theme, actions);
+    hints(f, footer, app, actions);
     let body = Rect::new(inner.x + 1, inner.y + 1, inner.width - 2, inner.height - 3);
     if rows.is_empty() {
         let msg = if labels {
@@ -238,6 +317,8 @@ fn draw_rows(
         } else {
             "Press n to add an item"
         };
+        app.mouse
+            .add(Rect::new(body.x, body.y, body.width, 1), shortcut("n"));
         f.render_widget(wrapped(msg).style(Style::default().fg(theme.fg_dim)), body);
         return;
     }
@@ -258,6 +339,7 @@ fn draw_rows(
     let page_size = body.height as usize;
     let pages = used.div_ceil(page_size);
     let page = page.clamp_to(pages - 1);
+    app.mouse.pages.set((page, pages - 1));
     while start > 0 {
         used += height(start - 1);
         if used > body.height as usize {
@@ -278,6 +360,13 @@ fn draw_rows(
         more = lines > room as usize;
         let active = i == selected;
         let rect = Rect::new(body.x, y, body.width, visible);
+        if labels {
+            app.mouse.add(rect, Target::Label(i));
+        } else if editing.is_none() {
+            app.mouse.add(rect, Target::Item(i, false));
+            app.mouse
+                .add(Rect::new(body.x + 2, y, 2, 1), Target::Item(i, true));
+        }
         if active {
             f.buffer_mut()
                 .set_style(rect, Style::default().bg(theme.bg_selected));
@@ -304,6 +393,7 @@ fn draw_rows(
         if let Some(value) = editing.filter(|_| active) {
             input(
                 f,
+                app,
                 text_area,
                 value,
                 true,

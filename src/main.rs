@@ -1,6 +1,7 @@
 mod app;
 mod config;
 mod model;
+mod mouse;
 mod store;
 mod theme;
 mod ui;
@@ -12,6 +13,7 @@ use anyhow::Result;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
+use ratatui::crossterm::event::{DisableMouseCapture, EnableMouseCapture};
 use ratatui::crossterm::execute;
 use ratatui::DefaultTerminal;
 
@@ -19,18 +21,38 @@ use app::App;
 
 fn main() -> Result<()> {
     let mut terminal = ratatui::init();
-    execute!(stdout(), EnableBracketedPaste)?;
     let result = run(&mut terminal);
-    let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     result
 }
 
+struct Capture(bool);
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if self.0 {
+            let _ = execute!(stdout(), DisableMouseCapture);
+        }
+        let _ = execute!(stdout(), DisableBracketedPaste);
+    }
+}
+
 fn run(terminal: &mut DefaultTerminal) -> Result<()> {
     let mut app = App::new()?;
+    let _capture = Capture(app.mouse_enabled);
+    execute!(stdout(), EnableBracketedPaste)?;
+    if app.mouse_enabled {
+        execute!(stdout(), EnableMouseCapture)?;
+    }
+    let mut redraw = true;
+    let mut last_draw = std::time::Instant::now();
 
     loop {
-        terminal.draw(|f| ui::draw(f, &app))?;
+        if redraw || last_draw.elapsed() >= Duration::from_millis(250) {
+            app.tick();
+            terminal.draw(|f| ui::draw(f, &app))?;
+            last_draw = std::time::Instant::now();
+        }
+        redraw = true;
 
         if event::poll(Duration::from_millis(250))? {
             match event::read()? {
@@ -45,14 +67,15 @@ fn run(terminal: &mut DefaultTerminal) -> Result<()> {
                     }
                     app.handle_key(key);
                 }
+                Event::Mouse(event) if app.mouse_enabled => redraw = app.handle_mouse(event),
+                Event::Resize(..) => app.mouse.cancel(),
                 Event::Paste(text) => {
+                    app.mouse.cancel();
                     app.handle_paste(&text);
                 }
                 _ => {}
             }
         }
-
-        app.tick();
 
         if app.should_quit {
             break;

@@ -38,6 +38,71 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     draw_lane(f, app, lanes[4], TaskLane::Done);
 }
 
+// Painted last, without registering hit areas: the lane under the pointer
+// remains the drop target even when the preview spans two columns.
+pub(super) fn draw_drag(f: &mut Frame, app: &App) {
+    let Some((source, grab, pointer)) = app.mouse.preview() else {
+        return;
+    };
+    let Some(task) = app
+        .data
+        .tasks
+        .iter()
+        .find(|t| Some(t.id) == app.mouse.dragged_card())
+    else {
+        return;
+    };
+    let bounds = f.area();
+    if bounds.width < 8 || bounds.height < 3 {
+        return;
+    }
+    let compact = bounds.width < 90 || bounds.height < 21;
+    let (width, height, dx, dy) = if compact {
+        let width = (Span::raw(&task.title).width() + 6).clamp(16, 32) as u16;
+        let width = width.min(bounds.width);
+        (width, 3, grab.x.min(width - 2), 1)
+    } else {
+        (source.width.min(bounds.width), 5, grab.x, grab.y)
+    };
+    let area = Rect::new(
+        pointer
+            .x
+            .saturating_sub(dx)
+            .clamp(bounds.x, bounds.right() - width),
+        pointer
+            .y
+            .saturating_sub(dy)
+            .clamp(bounds.y, bounds.bottom() - height),
+        width,
+        height,
+    );
+    let theme = app.theme;
+    super::editor::surface(f, area, theme);
+    if compact {
+        let line = Line::from(vec![
+            Span::styled("⠿ ", Style::default().fg(theme.accent)),
+            Span::styled(
+                truncate(&task.title, width as usize - 6),
+                Style::default().fg(theme.fg).add_modifier(Modifier::BOLD),
+            ),
+        ]);
+        f.render_widget(
+            Block::default().style(Style::default().bg(theme.bg_card)),
+            area,
+        );
+        f.render_widget(line, Rect::new(area.x + 2, area.y + 1, width - 4, 1));
+    } else {
+        render_task_card(f, app, task, area, false);
+    }
+    f.render_widget(
+        Block::default()
+            .borders(Borders::ALL)
+            .border_type(BorderType::Rounded)
+            .border_style(Style::default().fg(theme.accent)),
+        area,
+    );
+}
+
 pub(super) fn board_area(area: Rect) -> Rect {
     let width = area.width.min(210);
     Rect::new(
@@ -75,14 +140,23 @@ fn draw_board_header(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_lane(f: &mut Frame, app: &App, area: Rect, lane: TaskLane) {
     let theme = app.theme;
+    use crate::mouse::Target;
+    app.mouse.add(area, Target::Lane(lane));
     let tasks = app.tasks_for_lane(lane);
     let focused = app.active_pane == ActivePane::Tasks && app.task_lane == lane;
     let lane_color = lane_indicator_color(lane, theme);
+    let target = app.mouse.drop_target(lane, area);
 
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(Style::default().fg(if focused {
+        .border_style(Style::default().fg(if target {
+            if lane == TaskLane::Done {
+                theme.success
+            } else {
+                theme.accent
+            }
+        } else if focused && app.mouse.dragged_card().is_none() {
             theme.border_active
         } else {
             theme.border
@@ -161,14 +235,15 @@ fn draw_lane(f: &mut Frame, app: &App, area: Rect, lane: TaskLane) {
         .enumerate()
     {
         let y = cards_area.y + visible_i as u16 * stride;
-        let selected = focused && i == app.task_index;
-        render_task_card(
-            f,
-            app,
-            task,
-            Rect::new(cards_area.x, y, cards_area.width, card_height),
-            selected,
-        );
+        let dragged = app.mouse.dragged_card();
+        let selected = dragged.is_none() && focused && i == app.task_index;
+        let card = Rect::new(cards_area.x, y, cards_area.width, card_height);
+        app.mouse
+            .add(card.intersection(area), Target::Card(lane, i, task.id));
+        render_task_card(f, app, task, card, selected);
+        if dragged == Some(task.id) {
+            super::editor::dim(f, card.intersection(area));
+        }
     }
 
     if has_more_above || has_more_below {

@@ -20,6 +20,8 @@ impl Default for StorageMode {
 pub struct Config {
     #[serde(default = "default_theme")]
     pub theme: String,
+    #[serde(default = "default_mouse")]
+    pub mouse: bool,
     /// Optional absolute path for crossoff data directory.
     #[serde(default)]
     pub data_dir: Option<String>,
@@ -32,10 +34,15 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             theme: default_theme(),
+            mouse: default_mouse(),
             data_dir: None,
             storage: StorageMode::Objects,
         }
     }
+}
+
+fn default_mouse() -> bool {
+    true
 }
 
 fn default_theme() -> String {
@@ -62,4 +69,15 @@ pub fn load() -> Config {
         }
     }
     Config::default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mouse_defaults_on_and_can_be_disabled() {
+        assert!(Config::default().mouse);
+        assert!(toml::from_str::<Config>("theme = 'nord'").unwrap().mouse);
+        assert!(!toml::from_str::<Config>("mouse = false").unwrap().mouse);
+    }
 }

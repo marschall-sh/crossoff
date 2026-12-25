@@ -382,6 +382,8 @@ pub enum InputMode {
 // --- App ---
 
 pub struct App {
+    pub mouse: crate::mouse::Mouse,
+    pub mouse_enabled: bool,
     pub data: AppData,
     pub active_pane: ActivePane,
     pub task_index: usize,
@@ -405,6 +407,8 @@ impl App {
         }
 
         let app = Self {
+            mouse: Default::default(),
+            mouse_enabled: config.mouse,
             data,
             active_pane: ActivePane::Tasks,
             task_index: 0,
@@ -577,6 +581,8 @@ impl App {
     }
 
     pub fn handle_key(&mut self, key: KeyEvent) {
+        self.mouse.cancel();
+        self.mouse.help_scroll = 0;
         match &self.input_mode {
             InputMode::Normal => self.handle_normal_key(key),
             InputMode::TaskEdit(_) => self.handle_task_edit_key(key),
@@ -599,7 +605,10 @@ impl App {
                     self.detail_scroll = self.detail_scroll.saturating_sub(1);
                 }
                 KeyCode::Down | KeyCode::Char('j') => {
-                    self.detail_scroll += 1;
+                    self.detail_scroll = self
+                        .detail_scroll
+                        .saturating_add(1)
+                        .min(self.mouse.scroll_limit.get() as u16);
                 }
                 KeyCode::Tab => self.cycle_pane(false),
                 KeyCode::BackTab => self.cycle_pane(true),
@@ -778,8 +787,15 @@ impl App {
             (TaskLane::Todo, true) => TaskLane::Done,
             _ => return,
         };
+        self.move_task_to(id, dest);
+    }
+
+    pub(crate) fn move_task_to(&mut self, id: Uuid, dest: TaskLane) {
         let now = Utc::now();
         if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
+            if task.lane == dest {
+                return;
+            }
             task.lane = dest;
             task.done = dest == TaskLane::Done;
             task.done_at = if task.done { Some(now) } else { None };
@@ -789,6 +805,9 @@ impl App {
                 stop_running_session(task, now);
             }
             task.updated_at = now;
+        } else {
+            // A completed task can expire during a drag.
+            return;
         }
         self.task_lane = dest;
         self.task_index = self

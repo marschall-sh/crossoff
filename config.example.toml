@@ -6,6 +6,9 @@
 #   dracula, gruvbox-dark, nord, solarized-light, rose-pine-dawn
 theme = "tokyo-night"
 
+# Set false to keep native terminal selection and scrolling.
+mouse = true
+
 # Optional custom data location. For sync folders, use a directory.
 # data_dir = "/absolute/path/to/crossoff-data"
 # data_dir = "/absolute/path/to/crossoff-data/data.json"

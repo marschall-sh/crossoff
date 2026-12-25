@@ -12,6 +12,8 @@ use crate::app::{
 use crate::model::{label_color_rgb, LABEL_COLOR_NAMES};
 
 use super::{centered_rect, editor};
+use crate::mouse::Target;
+use unicode_segmentation::UnicodeSegmentation;
 
 // --- Task Edit Dialog ---
 
@@ -53,6 +55,7 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
     let title_style = Style::default().fg(theme.fg).add_modifier(Modifier::BOLD);
     editor::input(
         f,
+        app,
         title_rect,
         &state.title,
         title_active,
@@ -97,6 +100,13 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
     let text_area_w = inner.width.saturating_sub(4);
     let text_area_y = desc_top + 1;
     let text_area = Rect::new(text_area_x, text_area_y, text_area_w, desc_rows);
+    app.mouse.add(
+        Rect::new(inner.x, desc_top, inner.width, desc_rows + 1),
+        Target::Field(TaskField::Description),
+    );
+
+    app.mouse
+        .add(text_area, Target::Description(state.description.text.len()));
 
     // Compute cursor position within the text area (logical lines, not soft-wrap)
     let (cx, cy) = textarea_cursor_pos(&state.description.text, state.description.cursor);
@@ -131,6 +141,9 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
 
     let mut metadata = |offset, name: &str, field, value: Line<'_>| {
         let rect = row(row_due + offset);
+        if let Some(field) = field {
+            app.mouse.add(rect, Target::Field(field));
+        }
         let active = field == Some(state.active_field);
         if active {
             f.buffer_mut()
@@ -227,7 +240,7 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
             ("Esc", "cancel"),
         ],
     };
-    editor::hints(f, row(inner.bottom() - 1), theme, actions);
+    editor::hints(f, row(inner.bottom() - 1), app, actions);
 }
 
 fn draw_description_editor(
@@ -265,13 +278,28 @@ fn draw_description_editor(
         let line_idx = scroll_y as usize + row as usize;
         if let Some(line) = lines.get(line_idx) {
             let line_start = absolute_line_start(&state.description.text, line_idx);
-            let visible = line
-                .chars()
-                .skip(scroll_x as usize)
-                .take(area.width as usize);
+            let mut skipped = 0;
+            let mut visible = line.grapheme_indices(true).peekable();
+            while skipped < scroll_x as usize {
+                let Some((_, glyph)) = visible.next() else {
+                    break;
+                };
+                skipped += Span::raw(glyph).width();
+            }
+            // Preserve a blank cell when scrolling past half a wide glyph.
+            let pad = skipped.saturating_sub(scroll_x as usize) as u16;
+            let start = visible.peek().map_or(line.len(), |(i, _)| *i);
+            let row_rect = Rect::new(
+                area.x + pad,
+                area.y + row,
+                area.width.saturating_sub(pad),
+                1,
+            );
+            app.mouse
+                .add(row_rect, Target::Description(line_start + start));
             let mut spans = Vec::new();
-            for (offset, ch) in visible.enumerate() {
-                let byte_index = line_start + nth_char_byte_index(line, scroll_x as usize + offset);
+            for (offset, ch) in visible.take(area.width as usize) {
+                let byte_index = line_start + offset;
                 let selected = selection
                     .map(|(start, end)| byte_index >= start && byte_index < end)
                     .unwrap_or(false);
@@ -280,12 +308,9 @@ fn draw_description_editor(
                 } else {
                     Style::default().fg(theme.detail_value)
                 };
-                spans.push(Span::styled(ch.to_string(), style));
+                spans.push(Span::styled(ch, style));
             }
-            f.render_widget(
-                Paragraph::new(Line::from(spans)),
-                Rect::new(area.x, area.y + row, area.width, 1),
-            );
+            f.render_widget(Paragraph::new(Line::from(spans)), row_rect);
         }
     }
 }
@@ -305,13 +330,6 @@ fn absolute_line_start(text: &str, target_line: usize) -> usize {
     start
 }
 
-fn nth_char_byte_index(text: &str, n: usize) -> usize {
-    text.char_indices()
-        .nth(n)
-        .map(|(i, _)| i)
-        .unwrap_or(text.len())
-}
-
 fn normalized_selection(text: &str, a: usize, b: usize, line_mode: bool) -> (usize, usize) {
     let (mut start, mut end) = if a <= b { (a, b) } else { (b, a) };
     if line_mode {
@@ -326,29 +344,19 @@ fn normalized_selection(text: &str, a: usize, b: usize, line_mode: bool) -> (usi
 
 /// Compute (col, row) cursor position within explicit newline-separated text.
 fn textarea_cursor_pos(text: &str, cursor: usize) -> (u16, u16) {
-    let mut col = 0usize;
-    let mut row = 0usize;
-
-    for (i, ch) in text.char_indices() {
-        if i >= cursor {
-            break;
-        }
-        if ch == '\n' {
-            row += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
-
-    (col as u16, row as u16)
+    let before = &text[..cursor];
+    let line = before.rsplit('\n').next().unwrap_or_default();
+    (
+        Span::raw(line).width() as u16,
+        before.matches('\n').count() as u16,
+    )
 }
 
 // --- Date Picker Dialog ---
 
 pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
     let theme = app.theme;
-    let area = centered_rect(36, 15, f.area());
+    let area = centered_rect(44, 15, f.area());
     editor::surface(f, area, theme);
 
     let block = Block::default()
@@ -387,6 +395,20 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
     let gap = u16::from(inner.height >= 12);
     let cell = (inner.width / 7).min(4) as usize;
     let calendar_row = |y| Rect::new(inner.x, y, inner.width, 1);
+    let month_width = Span::raw(month_str.as_str()).width() as u16;
+    let month_x = inner.x + (inner.width - month_width) / 2;
+    for (x, code) in [
+        (month_x, ratatui::crossterm::event::KeyCode::PageUp),
+        (
+            month_x + month_width - 2,
+            ratatui::crossterm::event::KeyCode::PageDown,
+        ),
+    ] {
+        app.mouse.add(
+            Rect::new(x, inner.y + gap, 2, 1),
+            Target::Button(code.into()),
+        );
+    }
     f.render_widget(
         Line::styled(
             month_str,
@@ -419,6 +441,11 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
                 spans.push(Span::raw(" ".repeat(cell)));
             } else {
                 let date = NaiveDate::from_ymd_opt(state.year, state.month, day).unwrap();
+                let x = inner.x + (inner.width - 7 * cell as u16) / 2 + (wd * cell) as u16;
+                app.mouse.add(
+                    Rect::new(x, header_y + 1 + week, cell as u16, 1),
+                    Target::Date(date),
+                );
                 let is_selected = date == state.selected;
                 let is_today = date == today;
                 let text = format!("{day:>cell$}");
@@ -447,7 +474,7 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
     editor::hints(
         f,
         calendar_row(inner.bottom() - 1),
-        theme,
+        app,
         &[
             ("⏎", "pick"),
             ("Esc", "back"),
@@ -462,6 +489,7 @@ pub fn draw_date_picker(f: &mut Frame, app: &App, state: &DatePickerState) {
 pub fn draw_label_picker(f: &mut Frame, app: &App, state: &LabelPickerState) {
     editor::draw_labels(f, app, state);
     if let Some(creating) = &state.creating {
+        app.mouse.layer();
         editor::dim(f, editor::picker_area(f.area(), true));
         draw_label_create(f, app, creating);
     }
@@ -506,6 +534,7 @@ fn draw_label_create(f: &mut Frame, app: &App, state: &crate::app::LabelCreateSt
     let style = Style::default().fg(theme.detail_value);
     editor::input(
         f,
+        app,
         Rect::new(inner.x + 2, inner.y + 2, inner.width - 4, 1),
         &state.name,
         focused,
@@ -529,6 +558,8 @@ fn draw_label_create(f: &mut Frame, app: &App, state: &crate::app::LabelCreateSt
 
     let mut color_spans = vec![Span::raw("  ")];
     for (i, &name) in LABEL_COLOR_NAMES.iter().enumerate() {
+        let swatch = Rect::new(inner.x + 2 + i as u16 * 2, inner.y + 5, 2, 1);
+        app.mouse.add(swatch.intersection(inner), Target::Color(i));
         let (r, g, b) = label_color_rgb(name);
         let sym = if i == state.color_index {
             "\u{25c6} "
@@ -562,7 +593,7 @@ fn draw_label_create(f: &mut Frame, app: &App, state: &crate::app::LabelCreateSt
     editor::hints(
         f,
         Rect::new(inner.x + 1, inner.y + 8, inner.width - 2, 1),
-        theme,
+        app,
         &[("Enter", "save"), ("Tab", "field"), ("Esc", "cancel")],
     );
 }
@@ -610,6 +641,7 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
     );
     editor::input(
         f,
+        app,
         Rect::new(inner.x + 4, inner.y + 1, inner.width - 4, 1),
         &state.query,
         true,
@@ -632,11 +664,15 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
         );
     } else {
         let mut y = results_y;
-        for (i, result) in state.results.iter().enumerate() {
+        let capacity = (results_height + 1) / 3;
+        let first = (state.selected + 1).saturating_sub(capacity as usize);
+        for (i, result) in state.results.iter().enumerate().skip(first) {
             if y + 1 >= results_y + results_height {
                 break;
             }
 
+            app.mouse
+                .add(Rect::new(inner.x, y, inner.width, 2), Target::Result(i));
             let is_selected = i == state.selected;
             let marker = if is_selected { "\u{25b8} " } else { "  " };
             let row_bg = if is_selected {
@@ -763,8 +799,13 @@ pub fn draw_search(f: &mut Frame, app: &App, state: &SearchState) {
     editor::hints(
         f,
         Rect::new(inner.x + 1, hy, inner.width.saturating_sub(2), 1),
-        theme,
-        &[("Esc", "close"), ("Enter", "open"), ("↑↓", "navigate")],
+        app,
+        &[
+            ("Esc", "close"),
+            ("Enter", "open"),
+            ("↑", "up"),
+            ("↓", "down"),
+        ],
     );
 }
 
@@ -820,8 +861,8 @@ pub fn draw_confirm_delete(f: &mut Frame, app: &App, target: &DeleteTarget) {
         editor::hints(
             f,
             Rect::new(inner.x + 1, inner.bottom() - 1, inner.width - 2, 1),
-            theme,
-            &[("y", "delete"), ("n/Esc", "cancel")],
+            app,
+            &[("y", "delete"), ("Esc", "cancel")],
         );
     }
 }
@@ -905,7 +946,25 @@ pub fn draw_help(f: &mut Frame, app: &App) {
         Line::from(Span::styled("          Press any key to close", dim)),
     ];
 
-    f.render_widget(Paragraph::new(text).block(block), area);
+    let inner = block.inner(area);
+    let limit = text
+        .len()
+        .saturating_sub(inner.height.saturating_sub(1) as usize);
+    app.mouse.scroll_limit.set(limit);
+    let offset = app.mouse.help_scroll.min(limit);
+    f.render_widget(
+        Paragraph::new(text).block(block).scroll((offset as u16, 0)),
+        area,
+    );
+    if inner.height > 0 {
+        let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+        f.render_widget(ratatui::widgets::Clear, footer);
+        f.render_widget(
+            Block::default().style(Style::default().bg(theme.bg)),
+            footer,
+        );
+        editor::hints(f, footer, app, &[("Esc", "close")]);
+    }
 }
 
 fn help_line<'a>(k: &'a str, d: &'a str, key_style: Style, desc_style: Style) -> Line<'a> {

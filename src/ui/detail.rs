@@ -201,58 +201,43 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::from(""));
     }
 
-    let copy_hint = if app.copy_feedback_active() {
-        vec![Span::styled(
-            " ✓ Copied!  ",
-            Style::default()
-                .fg(theme.project_count_fg)
-                .bg(theme.success)
-                .add_modifier(Modifier::BOLD),
-        )]
+    let inner = block.inner(panel);
+    f.render_widget(block, panel);
+    if inner.is_empty() {
+        return;
+    }
+    let body = Rect::new(
+        inner.x,
+        inner.y,
+        inner.width,
+        inner.height.saturating_sub(1),
+    );
+    app.mouse.add(body, crate::mouse::Target::Detail(task.id));
+    let para = Paragraph::new(lines).wrap(Wrap { trim: false });
+    let limit = para
+        .line_count(body.width)
+        .saturating_sub(body.height as usize)
+        .min(u16::MAX as usize);
+    app.mouse.scroll_limit.set(limit);
+    f.render_widget(para.scroll((app.detail_scroll.min(limit as u16), 0)), body);
+    let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
+    let copy = if app.copy_feedback_active() {
+        "copied!"
     } else {
-        vec![
-            Span::styled(
-                "y/Y/c",
-                Style::default()
-                    .fg(theme.key_hint)
-                    .add_modifier(Modifier::BOLD),
-            ),
-            Span::styled(" copy  ", Style::default().fg(theme.fg_dim)),
-        ]
+        "copy"
     };
-    let mut footer = vec![
-        Span::styled(
-            "e",
-            Style::default()
-                .fg(theme.key_hint)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" edit  ", Style::default().fg(theme.fg_dim)),
-    ];
-    footer.extend(copy_hint);
-    footer.extend([
-        Span::styled(
-            "q/Esc",
-            Style::default()
-                .fg(theme.key_hint)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" back  ", Style::default().fg(theme.fg_dim)),
-        Span::styled(
-            "↑↓",
-            Style::default()
-                .fg(theme.key_hint)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(" scroll", Style::default().fg(theme.fg_dim)),
-    ]);
-    lines.push(Line::from(footer));
-
-    let para = Paragraph::new(lines)
-        .block(block)
-        .wrap(Wrap { trim: false })
-        .scroll((app.detail_scroll, 0));
-    f.render_widget(para, panel);
+    editor::hints(
+        f,
+        footer,
+        app,
+        &[
+            ("Esc", "back"),
+            ("e", "edit"),
+            ("y", copy),
+            ("Y", "markdown"),
+            ("c", "description"),
+        ],
+    );
 }
 
 fn push_section_header(lines: &mut Vec<Line>, title: &str, theme: &Theme) {

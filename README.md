@@ -1,12 +1,15 @@
 # crossoff
 
-A fast, keyboard-driven terminal task manager built in Rust.
+A keyboard-first terminal task manager with optional mouse controls, built in Rust.
 
-![Demo](demo/demo.gif)
+![Dragging a task between lanes, editing its checklist, and completing it in crossoff](demo/demo.gif)
+
+[Watch the demo as an MP4](demo/demo.mp4)
 
 ## Features
 
-- Board-first Kanban UI with ToDo, In Progress, and Done lanes
+- Kanban board with ToDo, In Progress, and Done lanes
+- Drag and drop between lanes, double-click to edit, or use keyboard shortcuts
 - Task cards with due dates, label pills, checklist progress, and timer chips
 - Tasks with labels, due dates, descriptions, and checklists
 - Prioritize tasks to the top of a lane
@@ -45,7 +48,9 @@ rm /usr/local/bin/crossoff
 rm -rf ~/.config/crossoff ~/.local/share/crossoff
 ```
 
-## Keybinds
+## Controls
+
+### Keyboard shortcuts
 
 | Key | Action |
 |---|---|
@@ -63,6 +68,16 @@ rm -rf ~/.config/crossoff ~/.local/share/crossoff
 | `?` | Help |
 | `q` | Quit app / close details |
 
+### Mouse controls
+
+Click a lane to focus it, click a card to select it, or double-click a card to edit it. Use `Enter` or the Detail button to view details. Double-click the description or other content in Task Details to edit the task. Scroll over a lane to navigate its tasks.
+
+Drag a card into another lane and release to move it. A floating preview follows the pointer, switching to a compact title in smaller terminals. The destination border turns blue, or green for Done. Dropping into Done completes the task and stops its timer; dragging it back reopens it. Press `Esc` or release outside the lanes to cancel. Cards keep their automatic sort order. The shortcut buttons run the same actions as the keyboard.
+
+In the task editor, click a text field to position the cursor or click a metadata row to open its picker. Click a date to choose it, a label to toggle it, or a checklist box to mark an item done. Clicking checklist text selects the row without toggling it. Scroll to navigate lists, change calendar months, or read details and help.
+
+Mouse capture is on by default. Set `mouse = false` and restart crossoff to use native terminal text selection instead.
+
 ### Editing a checklist
 
 Open **Checklist** with `Enter`. Press `n` to add an item, then `Enter` to start the next one. Press `Enter` on a blank item to finish. Use `Space` to toggle, `e` to edit, or `d` to delete. Long items wrap; `PgUp` / `PgDn` page through an item taller than the dialog.
@@ -77,6 +92,7 @@ Config file:
 
 ```toml
 theme = "tokyo-night"
+mouse = true
 
 # Optional custom storage path.
 # Can be either a directory or a full .json file path.

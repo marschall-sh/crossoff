@@ -1,0 +1,20 @@
+name: Linux tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test --locked
+      - run: cargo build --locked
+      - name: Drag and drop in a Linux pseudo-terminal
+        run: python3 tests/mouse_pty.py target/debug/crossoff

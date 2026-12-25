@@ -11,8 +11,8 @@
     {
       "id": "11111111-2222-4333-8444-555555555555",
       "project_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
-      "title": "Polish v0.2.0 release notes",
-      "description": "Summarize the kanban redesign and prepare the release checklist.\n\n- capture updated demo\n- call out priority and task lanes\n- verify release artifacts",
+      "title": "Polish v0.5.0 release notes",
+      "description": "Document mouse support and drag and drop.\n\n- Double-click to edit a task\n- Drag it to Done to stop its timer",
       "due_date": "2026-05-21",
       "done": false,
       "done_at": null,
@@ -21,7 +21,7 @@
       "label_ids": ["c3d4e5f6-a7b8-4c9d-ae0f-2a3b4c5d6e7f"],
       "checklist": [
         {"id": "aaaa1111-bbbb-4ccc-8ddd-eeeeeeeeeeee", "text": "Update README", "done": true},
-        {"id": "ffff1111-2222-4aaa-8bbb-cccccccccccc", "text": "Record fresh GIF", "done": false}
+        {"id": "ffff1111-2222-4aaa-8bbb-cccccccccccc", "text": "Record the new demo", "done": false}
       ],
       "position": 1,
       "pinned": true,

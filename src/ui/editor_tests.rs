@@ -21,6 +21,8 @@ fn editor(field: TaskField) -> App {
         yank_buffer: String::new(),
         should_quit: false,
         copied_until: None,
+        mouse: Default::default(),
+        mouse_enabled: true,
     };
     app.data.tasks.push(Task::new("Parent task".into()));
     key(&mut app, KeyCode::Char('e'));
@@ -29,6 +31,234 @@ fn editor(field: TaskField) -> App {
     };
     s.active_field = field;
     app
+}
+
+use ratatui::crossterm::event::{MouseButton::Left, MouseEvent, MouseEventKind as Kind};
+
+fn point(app: &App, text: &str) -> (u16, u16) {
+    let screen = render(app, 120, 35);
+    // TestBackend includes a blank continuation cell after each wide glyph.
+    screen
+        .lines()
+        .enumerate()
+        .find_map(|(y, line)| {
+            line.split_once(text)
+                .map(|(before, _)| (before.chars().count() as u16, y as u16))
+        })
+        .unwrap_or_else(|| panic!("missing {text}: {screen}"))
+}
+fn mouse(app: &mut App, (column, row): (u16, u16), kind: Kind) {
+    app.handle_mouse(MouseEvent {
+        column,
+        row,
+        kind,
+        modifiers: KeyModifiers::NONE,
+    });
+}
+fn click(app: &mut App, text: &str) {
+    let pos = point(app, text);
+    mouse(app, pos, Kind::Down(Left));
+    mouse(app, pos, Kind::Up(Left));
+}
+#[test]
+fn mouse_board_and_modal_isolation() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    let mut other = Task::new("Other card".into());
+    other.lane = TaskLane::Todo;
+    app.data.tasks.push(other);
+    click(&mut app, "Other card");
+    assert_eq!(app.task_lane, TaskLane::Todo);
+    click(&mut app, "Other card");
+    assert!(
+        matches!(&app.input_mode, InputMode::TaskEdit(s) if s.editing_id == Some(app.data.tasks[1].id))
+    );
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.active_pane, ActivePane::Detail);
+    click(&mut app, "ToDo");
+    assert_eq!(app.task_lane, TaskLane::Todo);
+    click(&mut app, "Esc back");
+    click(&mut app, "ToDo");
+    assert_eq!(app.task_lane, TaskLane::Inbox);
+    click(&mut app, "e edit");
+    click(&mut app, "n new");
+    assert_eq!(app.task_lane, TaskLane::Inbox);
+    assert!(matches!(&app.input_mode,InputMode::TaskEdit(s) if s.editing_id.is_some()));
+}
+#[test]
+fn double_click_description_edits_the_viewed_task() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    app.data.tasks[0].description = "Review the notes".into();
+    let id = app.data.tasks[0].id;
+    key(&mut app, KeyCode::Enter);
+    click(&mut app, "Review the notes");
+    assert_eq!(app.active_pane, ActivePane::Detail);
+    assert!(matches!(app.input_mode, InputMode::Normal));
+    click(&mut app, "Review the notes");
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s) if s.editing_id == Some(id)));
+}
+
+#[test]
+fn dragging_previews_destination_and_cancels_without_moving() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    let from = point(&app, "Parent task");
+    let to = point(&app, "In Progress");
+    for cancel in [true, false] {
+        mouse(&mut app, from, Kind::Down(Left));
+        mouse(&mut app, to, Kind::Drag(Left));
+        let screen = render(&app, 120, 35);
+        assert_eq!(screen.matches("Parent task").count(), 2);
+        assert!(!screen.contains("Drop here"));
+        assert_eq!(app.data.tasks[0].lane, TaskLane::Inbox);
+        if cancel {
+            key(&mut app, KeyCode::Esc);
+            mouse(&mut app, to, Kind::Up(Left));
+        } else {
+            mouse(&mut app, (0, 0), Kind::Up(Left));
+        }
+        assert_eq!(render(&app, 120, 35).matches("Parent task").count(), 1);
+        assert_eq!(app.data.tasks[0].lane, TaskLane::Inbox);
+    }
+}
+
+#[test]
+fn floating_card_tracks_pointer_and_dims_source() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    let from = point(&app, "Parent task");
+    mouse(&mut app, from, Kind::Down(Left));
+    let mut term = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    for (x, color) in [
+        (50, app.theme.accent),
+        (56, app.theme.accent),
+        (84, app.theme.success),
+    ] {
+        assert!(app.handle_mouse(MouseEvent {
+            column: x,
+            row: 16,
+            kind: Kind::Drag(Left),
+            modifiers: KeyModifiers::NONE
+        }));
+        term.draw(|f| draw(f, &app)).unwrap();
+        let buf = term.backend().buffer();
+        assert_eq!(buf[(x, 16)].symbol(), "P");
+        assert!(buf[from].modifier.contains(Modifier::DIM));
+        assert_eq!(buf[(x, 3)].fg, color);
+    }
+}
+
+#[test]
+fn compact_preview_stays_visible_at_edges() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    render(&app, 64, 18);
+    mouse(&mut app, (7, 8), Kind::Down(Left));
+    for pos in [(63, 17), (0, 0)] {
+        mouse(&mut app, pos, Kind::Drag(Left));
+        let screen = render(&app, 64, 18);
+        assert!(screen.contains("⠿ Parent task"), "{screen}");
+    }
+}
+
+#[test]
+fn mouse_buttons_hover_cancel_and_resize() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    let pos = point(&app, "n new");
+    let bg = |app: &App| {
+        let mut term = Terminal::new(TestBackend::new(120, 35)).unwrap();
+        term.draw(|f| draw(f, app)).unwrap();
+        term.backend().buffer()[pos].bg
+    };
+    assert_eq!(bg(&app), app.theme.bg_card);
+    mouse(&mut app, pos, Kind::Moved);
+    assert_eq!(bg(&app), app.theme.bg_selected);
+    mouse(&mut app, pos, Kind::Down(Left));
+    assert_eq!(bg(&app), app.theme.accent);
+    mouse(&mut app, (0, 0), Kind::Up(Left));
+    assert!(matches!(app.input_mode, InputMode::Normal));
+    render(&app, 60, 20);
+    mouse(&mut app, pos, Kind::Down(Left));
+    mouse(&mut app, pos, Kind::Up(Left));
+    assert!(matches!(app.input_mode, InputMode::Normal));
+}
+
+#[test]
+fn mouse_wheel_uses_hovered_lane_and_stops_at_end() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    for i in 0..8 {
+        let mut t = Task::new(format!("Task {i}"));
+        t.lane = TaskLane::Todo;
+        app.data.tasks.push(t);
+    }
+    let pos = point(&app, "In Progress");
+    for _ in 0..10 {
+        mouse(&mut app, pos, Kind::ScrollDown);
+        render(&app, 120, 35);
+    }
+    assert_eq!((app.task_lane, app.task_index), (TaskLane::Todo, 7));
+    mouse(&mut app, pos, Kind::ScrollUp);
+    assert_eq!(app.task_index, 6);
+}
+
+#[test]
+fn mouse_labels_and_text_cursor() {
+    let mut app = editor(TaskField::Title);
+    app.data
+        .labels
+        .push(Label::new("Review".into(), "blue".into()));
+    click(&mut app, "Labels");
+    click(&mut app, "Review");
+    click(&mut app, "Enter apply");
+    click(&mut app, "Type a description");
+    app.handle_paste("東京abc");
+    click(&mut app, "abc");
+    app.handle_paste("!");
+    let InputMode::TaskEdit(s) = &app.input_mode else {
+        panic!()
+    };
+    assert_eq!(s.description.text, "東京!abc");
+    assert_eq!(s.label_ids.len(), 1);
+}
+
+#[test]
+fn mouse_search_and_delete_cancel() {
+    let mut app = editor(TaskField::Title);
+    key(&mut app, KeyCode::Esc);
+    let mut other = Task::new("Unique result".into());
+    other.lane = TaskLane::Todo;
+    app.data.tasks.push(other);
+    click(&mut app, "/ search");
+    app.handle_paste("uniq");
+    click(&mut app, "Unique result");
+    assert_eq!(app.task_lane, TaskLane::Todo);
+    key(&mut app, KeyCode::Char('d'));
+    click(&mut app, "Esc cancel");
+    assert!(matches!(app.input_mode, InputMode::Normal));
+    assert_eq!(app.data.tasks.len(), 2);
+}
+
+#[test]
+fn mouse_picker_and_checklist() {
+    let mut app = editor(TaskField::Title);
+    if let InputMode::TaskEdit(s) = &mut app.input_mode {
+        s.checklist.push(ChecklistItem::new("Test item".into()));
+    }
+    click(&mut app, "Checklist");
+    click(&mut app, "☐");
+    click(&mut app, "Esc back");
+    click(&mut app, "Due date");
+    click(&mut app, "▶");
+    click(&mut app, " 15");
+    let InputMode::TaskEdit(s) = &app.input_mode else {
+        panic!()
+    };
+    assert!(s.checklist[0].done);
+    assert_eq!(s.due_date.unwrap().format("%d").to_string(), "15");
 }
 
 fn render(app: &App, w: u16, h: u16) -> String {
