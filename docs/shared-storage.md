@@ -1,6 +1,6 @@
 # Sharing crossoff between a Mac and Linux
 
-**Recommendation:** use the opt-in journal in a new, fully offline-available ownCloud directory. Keep objects for local boards. Fixing unnecessary writes is worthwhile on its own, but cannot resolve two offline edits to the same mutable file. See the [one-time setup](../README.md#share-a-board-with-owncloud).
+**First experiment, superseded for rollout.** See the [follow-up benchmark](storage-decision.md) and [migration specification](migration-spec.md). The journal prototype below is for disposable trials. Its export drops legacy project metadata. Fixing unnecessary writes is worthwhile on its own, but cannot resolve two offline edits to the same mutable file. See the [trial setup](../README.md#share-a-board-with-owncloud).
 
 ## What failed
 

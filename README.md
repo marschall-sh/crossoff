@@ -114,6 +114,8 @@ By default, crossoff uses `$XDG_DATA_HOME/crossoff` or `~/.local/share/crossoff`
 
 ### Share a board with ownCloud
 
+> **Prototype: use a disposable board.** `--init-journal` omits legacy project definitions and task-to-project links. This is not a customer migration tool. See the [storage comparison](docs/storage-decision.md) and [proposed migration safeguards](docs/migration-spec.md).
+
 1. Build this version on **both** machines. Close crossoff, finish syncing, back up your board, and reconcile any existing conflict copies. Pick the machine with the correct board.
 2. On that machine only, **before changing your config**, export the configured board to a **new** directory under ownCloud:
 
