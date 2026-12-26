@@ -16,11 +16,8 @@ mouse = true
 # Default local format: a separate file for each task.
 storage = "objects"
 
-# Sharing via ownCloud (experimental): run crossoff --init-journal NEW_DIR
-# on ONE device first. After sync, replace the storage line above and
-# set data_dir to the absolute path of the new directory on this device.
-# storage = "journal"
-# data_dir = "/home/alex/ownCloud/crossoff-shared"
+# To share a board via ownCloud, use crossoff migrate / crossoff join.
+# These create a device-local profile without changing this config.
 
 # Legacy compatibility only: use a single data.json file.
 # storage = "single-file"

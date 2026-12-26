@@ -135,7 +135,8 @@ fn migration_is_explicit_non_destructive_and_rejects_conflict_copies() -> Result
     s.save(&board)?;
     assert_eq!(fs::read_dir(configured(&target))?.count(), 1);
     assert_eq!(Store::open(&source)?.1, data);
-    assert!(root.join("data.json.migrated-backup").exists());
+    assert!(!root.join("data.json.migrated-backup").exists());
+    assert!(!root.join("store.json").exists());
     write(
         &root.join("tasks/other (conflicted copy).json"),
         &data.tasks[0],

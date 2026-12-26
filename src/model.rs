@@ -38,6 +38,8 @@ impl ChecklistItem {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TimeSession {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     pub started_at: DateTime<Utc>,
     pub ended_at: Option<DateTime<Utc>>,
 }
@@ -45,6 +47,7 @@ pub struct TimeSession {
 impl TimeSession {
     pub fn new_started() -> Self {
         Self {
+            id: Some(Uuid::new_v4()),
             started_at: Utc::now(),
             ended_at: None,
         }

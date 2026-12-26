@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --locked
       - run: cargo build --locked
@@ -20,3 +22,5 @@ jobs:
         run: python3 tests/mouse_pty.py target/debug/crossoff
       - name: Simulate an offline edit and late sync in a Linux pseudo-terminal
         run: python3 -B tests/journal_pty.py target/debug/crossoff
+      - name: Shared storage CLI, history and offline replica acceptance
+        run: python3 -B tests/shared_pty.py target/debug/crossoff

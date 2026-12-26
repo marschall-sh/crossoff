@@ -20,14 +20,16 @@ use ratatui::DefaultTerminal;
 use app::App;
 
 fn main() -> Result<()> {
-    let mut args = std::env::args_os().skip(1);
-    if let Some(flag) = args.next() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--init-journal") {
         anyhow::ensure!(
-            flag == "--init-journal" && args.len() == 1,
-            "usage: crossoff [--init-journal NEW_DIRECTORY]"
+            args.len() == 2,
+            "usage: crossoff --init-journal NEW_DIRECTORY"
         );
-        let path = std::path::PathBuf::from(args.next().unwrap());
-        return store::init_journal(&config::load()?, &path);
+        return store::init_journal(&config::load()?, std::path::Path::new(&args[1]));
+    }
+    if !args.is_empty() {
+        return store::shared_command(args);
     }
     let mut terminal = ratatui::init();
     let result = run(&mut terminal);

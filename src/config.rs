@@ -26,7 +26,7 @@ pub struct Config {
     /// Optional absolute path for crossoff data directory.
     #[serde(default)]
     pub data_dir: Option<String>,
-    /// Storage format. Use journal for offline sharing.
+    /// Local storage format (shared profiles are managed by migrate/join).
     #[serde(default)]
     pub storage: StorageMode,
 }
@@ -50,7 +50,7 @@ fn default_theme() -> String {
     "tokyo-night".to_string()
 }
 
-fn config_dir() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         PathBuf::from(xdg).join("crossoff")
     } else {

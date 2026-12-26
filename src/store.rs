@@ -1,4 +1,6 @@
 mod journal;
+mod shared;
+pub(crate) use shared::command as shared_command;
 #[cfg(test)]
 mod tests;
 
@@ -6,7 +8,7 @@ use crate::{
     config::{Config, StorageMode},
     model::{AppData, Label, Task, TaskLane},
 };
-use anyhow::{bail, ensure, Context, Result};
+use anyhow::{ensure, Context, Result};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -91,10 +93,10 @@ fn all<T: for<'a> Deserialize<'a>>(dir: &Path, id: impl Fn(&T) -> Uuid) -> Resul
     Ok(values)
 }
 
-fn load_objects(root: &Path, migrate: bool) -> Result<AppData> {
+fn load_objects(root: &Path) -> Result<AppData> {
     ensure!(
         !root.join("board.json").try_exists()?,
-        "journal detected; set storage = \"journal\""
+        "shared board detected; use crossoff join (or set storage = \"journal\" only for the old prototype)"
     );
     let manifest = root.join("store.json");
     let old = root.join("data.json");
@@ -110,12 +112,7 @@ fn load_objects(root: &Path, migrate: bool) -> Result<AppData> {
                 && !root.join("tombstones").try_exists()?,
             "incomplete object store; wait for sync before migration"
         );
-        let data = read(&old)?;
-        if migrate {
-            fs::copy(&old, root.join("data.json.migrated-backup"))?;
-            save_objects(root, &AppData::default(), &data)?;
-        }
-        return Ok(data);
+        return read(&old);
     }
     let dead: HashSet<Uuid> = all(&root.join("tombstones"), |t: &Tombstone| t.task_id)?
         .into_iter()
@@ -220,6 +217,7 @@ enum Backend {
     Single(PathBuf),
     Objects(PathBuf),
     Journal(journal::Journal),
+    Shared(Box<shared::Shared>),
     #[cfg(test)]
     Memory,
 }
@@ -230,7 +228,7 @@ pub struct Store {
 }
 
 pub fn init_journal(cfg: &Config, dest: &Path) -> Result<()> {
-    let store = Store::load(cfg, false)?;
+    let store = Store::load(cfg)?;
     journal::init(dest, &store.saved)?;
     println!("Initialized {} with {} tasks and {} labels. Sync it, then set storage = \"journal\" and data_dir on each device.", dest.display(), store.saved.tasks.len(), store.saved.labels.len());
     Ok(())
@@ -246,12 +244,37 @@ impl Store {
     }
 
     pub fn open(cfg: &Config) -> Result<(Self, AppData)> {
-        let store = Self::load(cfg, true)?;
+        let store = Self::load(cfg)?;
         let data = store.saved.clone();
         Ok((store, data))
     }
 
-    fn load(cfg: &Config, migrate: bool) -> Result<Self> {
+    pub fn open_active(cfg: &Config) -> Result<(Self, AppData)> {
+        if let Some(shared) = shared::active()? {
+            let saved = shared.initial()?;
+            return Ok((
+                Self {
+                    backend: Backend::Shared(Box::new(shared)),
+                    saved: saved.clone(),
+                },
+                saved,
+            ));
+        }
+        Self::open(cfg)
+    }
+
+    pub fn refreshing(&self) -> bool {
+        matches!(&self.backend, Backend::Shared(s) if s.refreshing())
+    }
+
+    pub fn status(&self) -> Option<String> {
+        match &self.backend {
+            Backend::Shared(s) => s.status(),
+            _ => None,
+        }
+    }
+
+    fn load(cfg: &Config) -> Result<Self> {
         let path = configured(cfg);
         let is_json = path.extension().is_some_and(|e| e == "json");
         let (backend, mut saved) = match cfg.storage {
@@ -266,10 +289,29 @@ impl Store {
             }
             StorageMode::Objects => {
                 if is_json {
-                    bail!("storage = \"objects\" requires data_dir to be a directory");
+                    ensure!(
+                        path.try_exists()? || backup(&path).try_exists()?,
+                        "legacy file not found; configure single-file to create it"
+                    );
+                    let data = load_single(&path)?;
+                    (Backend::Single(path), data)
+                } else {
+                    let legacy = path.join("data.json");
+                    if !path.join("store.json").try_exists()?
+                        && !legacy.try_exists()?
+                        && backup(&legacy).try_exists()?
+                    {
+                        anyhow::bail!("only data.json.bak exists; recover explicitly with migrate --from-backup");
+                    }
+                    let data = load_objects(&path)?;
+                    let backend =
+                        if !path.join("store.json").try_exists()? && legacy.try_exists()? {
+                            Backend::Single(legacy)
+                        } else {
+                            Backend::Objects(path)
+                        };
+                    (backend, data)
                 }
-                let data = load_objects(&path, migrate)?;
-                (Backend::Objects(path), data)
             }
             StorageMode::Journal => {
                 let (journal, data) = journal::Journal::open(path)?;
@@ -289,14 +331,10 @@ impl Store {
             return Ok(());
         }
         match &mut self.backend {
-            Backend::Single(path) => {
-                if path.try_exists()? {
-                    fs::copy(&*path, backup(path))?;
-                }
-                write(path, data)?;
-            }
+            Backend::Single(path) => shared::save_legacy(path, &self.saved, data)?,
             Backend::Objects(root) => save_objects(root, &self.saved, data)?,
             Backend::Journal(j) => j.append(&self.saved, data)?,
+            Backend::Shared(s) => s.save(&self.saved, data)?,
             #[cfg(test)]
             Backend::Memory => (),
         }
@@ -305,13 +343,14 @@ impl Store {
     }
 
     pub fn refresh(&mut self, data: &AppData) -> Result<Option<AppData>> {
-        let Backend::Journal(j) = &mut self.backend else {
-            return Ok(None);
-        };
         if *data != self.saved {
             return Ok(None);
         }
-        let next = j.refresh()?;
+        let next = match &mut self.backend {
+            Backend::Journal(j) => j.refresh()?,
+            Backend::Shared(s) => s.refresh_background()?,
+            _ => return Ok(None),
+        };
         if let Some(board) = &next {
             self.saved = board.clone();
         }
@@ -326,8 +365,6 @@ impl Store {
                 .is_none_or(|at| now - at < chrono::Duration::days(1))
         };
         data.tasks.retain(visible);
-        if !matches!(self.backend, Backend::Single(_)) {
-            self.saved.tasks.retain(visible);
-        }
+        self.saved.tasks.retain(visible);
     }
 }

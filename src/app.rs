@@ -403,12 +403,13 @@ impl App {
     pub fn new() -> anyhow::Result<Self> {
         let config = config::load()?;
         let theme = theme::by_name(&config.theme);
-        let (store, data) = store::Store::open(&config)?;
+        let (store, data) = store::Store::open_active(&config)?;
+        let storage_error = store.status();
 
         let app = Self {
             store,
             last_check: Instant::now(),
-            storage_error: None,
+            storage_error,
             mouse: Default::default(),
             mouse_enabled: config.mouse,
             data,
@@ -427,18 +428,25 @@ impl App {
 
     pub fn save(&mut self) -> anyhow::Result<()> {
         let result = self.store.save(&self.data);
-        self.storage_error = result.as_ref().err().map(|e| format!("Not saved: {e:#}"));
+        self.storage_error = result
+            .as_ref()
+            .err()
+            .map(|e| format!("Not saved: {e:#}"))
+            .or_else(|| self.store.status());
         result
     }
 
     pub fn tick(&mut self) {
         // Never replace a draft, a delete confirmation or a drag target.
-        if self.last_check.elapsed() >= Duration::from_secs(3)
+        let due = self.last_check.elapsed() >= Duration::from_secs(3);
+        if (due || self.store.refreshing())
             && matches!(self.input_mode, InputMode::Normal)
             && self.active_pane == ActivePane::Tasks
             && self.mouse.dragged_card().is_none()
         {
-            self.last_check = Instant::now();
+            if due {
+                self.last_check = Instant::now();
+            }
             match self.store.refresh(&self.data) {
                 Ok(Some(data)) => {
                     let selected = self.selected_task_id();
@@ -449,7 +457,15 @@ impl App {
                         .iter()
                         .position(|t| Some(t.id) == selected)
                         .unwrap_or(0);
-                    self.storage_error = None;
+                    self.storage_error = self.store.status();
+                }
+                Ok(None)
+                    if self
+                        .storage_error
+                        .as_ref()
+                        .is_none_or(|s| !s.starts_with("Not saved:")) =>
+                {
+                    self.storage_error = self.store.status()
                 }
                 Ok(None) => {}
                 Err(e) => self.storage_error = Some(format!("Sync: {e:#}")),
@@ -459,7 +475,6 @@ impl App {
         self.store.expire(&mut self.data, Utc::now());
         if self.data.tasks.len() != before {
             self.clamp_task_index();
-            let _ = self.save();
         }
     }
 
@@ -1929,7 +1944,7 @@ pub fn stop_running_session(task: &mut Task, now: chrono::DateTime<Utc>) {
         .rev()
         .find(|s| s.ended_at.is_none())
     {
-        session.ended_at = Some(now);
+        session.ended_at = Some(now.max(session.started_at));
     }
 }
 

@@ -1,6 +1,6 @@
 # Migration contract for shared storage
 
-**Design only.** `migrate`, `doctor`, `join` and rollback below are proposed interfaces, not commands in the current binary. The existing experimental `--init-journal` does **not** implement this contract. Do not direct customers to it for migration. See [the layout comparison](storage-decision.md).
+**Design record.** The current opt-in implementation uses CLI commands instead of the proposed wizard. See the [operating guide](shared-storage-operations.md) for shipped behavior and verification, and the [layout comparison](storage-decision.md) for the design rationale. The old `--init-journal` does not implement this contract.
 
 ## Customer promise
 

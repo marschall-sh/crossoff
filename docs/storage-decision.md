@@ -1,6 +1,6 @@
 # Shared storage: choose bounded per-device state for the next trial
 
-**Status: proposed, not implemented in the app.** This supersedes the rollout recommendation in [the first experiment](shared-storage.md). That branch's `journal` is a useful control, not the format to migrate customers to. The [migration contract](migration-spec.md) is a separate release gate.
+**Status: implemented as an opt-in trial.** See the [operating guide](shared-storage-operations.md) for the actual CLI and remaining live validation. This supersedes the rollout recommendation in [the first experiment](shared-storage.md). That branch's `journal` is a useful control, not the format to migrate customers to. The [migration contract](migration-spec.md) is a separate release gate.
 
 ## Decision
 
