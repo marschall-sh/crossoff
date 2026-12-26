@@ -374,7 +374,9 @@ fn dialogs_remain_readable_across_sizes_and_themes() {
             assert!(render(&app, w, h).contains("Search"));
             key(&mut app, KeyCode::Esc);
             key(&mut app, KeyCode::Char('?'));
-            assert!(render(&app, w, h).contains("Help"));
+            let screen = render(&app, w, h);
+            assert!(screen.contains("Help"));
+            assert!(screen.contains(crate::VERSION_LABEL));
             key(&mut app, KeyCode::Esc);
         }
     }

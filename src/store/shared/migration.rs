@@ -948,7 +948,7 @@ fn rollover(state: &Path, dest: &Path) -> Result<()> {
 }
 
 pub(crate) fn command(args: Vec<OsString>) -> Result<()> {
-    let usage = "usage: crossoff [migrate [--dry-run] [NEW_DIRECTORY] [--from-backup] | join DIRECTORY [--accept-different | --replace] | doctor | conflicts | resolve WRITER SEQUENCE | export NEW_DIRECTORY | recover NEW_DIRECTORY | rollback [--export NEW_DIRECTORY] | rollover NEW_DIRECTORY]";
+    let usage = "usage: crossoff [--version | migrate [--dry-run] [NEW_DIRECTORY] [--from-backup] | join DIRECTORY [--accept-different | --replace] | doctor | conflicts | resolve WRITER SEQUENCE | export NEW_DIRECTORY | recover NEW_DIRECTORY | rollback [--export NEW_DIRECTORY] | rollover NEW_DIRECTORY]";
     let (cmd, args) = args.split_first().context(usage)?;
     match cmd.to_str() {
         Some("migrate") => {

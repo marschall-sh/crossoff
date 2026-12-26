@@ -878,7 +878,7 @@ pub fn draw_help(f: &mut Frame, app: &App) {
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.border_active))
-        .title(" Help ")
+        .title(format!(" Help · {} ", crate::VERSION_LABEL))
         .title_style(
             Style::default()
                 .fg(theme.accent)

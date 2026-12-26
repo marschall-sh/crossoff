@@ -19,8 +19,15 @@ use ratatui::DefaultTerminal;
 
 use app::App;
 
+const VERSION_LABEL: &str = concat!(env!("CARGO_PKG_NAME"), " v", env!("CARGO_PKG_VERSION"));
+
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|s| s == "--version" || s == "-V") {
+        anyhow::ensure!(args.len() == 1, "usage: crossoff --version");
+        println!("{VERSION_LABEL}");
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "--init-journal") {
         anyhow::ensure!(
             args.len() == 2,
