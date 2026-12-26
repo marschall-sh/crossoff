@@ -1,6 +1,6 @@
 # crossoff
 
-A keyboard-first Kanban task manager for your terminal. Use it locally, or share a board across Linux and macOS with ownCloud. Mouse controls are optional.
+A keyboard-first Kanban task manager for your terminal. Use it locally, or share a board across Linux and macOS through a synced folder. Mouse controls are optional.
 
 ![crossoff demo: moving a task, editing a checklist, and marking it done](demo/demo.gif)
 
@@ -62,30 +62,23 @@ Click a card to select it, double-click to edit, or drag it to another lane. Pre
 
 To edit a checklist, open the **Checklist** field with `Enter`. Use `n` to add an item, `Space` to toggle it, and `e` or `d` to edit or delete it. Pressing `Enter` on a blank item draft finishes entry. Press `Esc` to return to the task editor, then `Ctrl+S` to save.
 
-## Share a board with ownCloud
+## Set up shared storage
 
-Shared storage is optional. Use the same crossoff version on both devices. The first setup needs a complete sync; after that, you can start crossoff before ownCloud and work offline.
+Share a board through a local folder synced by ownCloud, Dropbox, OneDrive, or a similar client. Keep the whole folder available offline on each device; cloud-only placeholders won’t work. Use the same crossoff version on both devices.
 
-1. Close crossoff on both devices, let ownCloud finish syncing, and reconcile any existing ownCloud conflict copies. Pick the device with the board you want to keep.
-2. On that device, choose a **new** ownCloud directory alongside your existing board, not inside it. Check the source path and counts in the dry run before migrating:
-
-   ```sh
-   crossoff migrate --dry-run "$HOME/ownCloud/crossoff-shared"
-   crossoff migrate "$HOME/ownCloud/crossoff-shared"
-   crossoff doctor
-   ```
-
-   Migration verifies a private backup, leaves the original files unchanged, and activates the new board locally. No `config.toml` changes are needed.
-3. Wait for the new folder to sync. Make it available offline, then **join** it on the other device:
+1. On the first device, open crossoff and save your first task. Quit crossoff, then choose a new board directory inside your sync folder:
 
    ```sh
-   crossoff join "$HOME/ownCloud/crossoff-shared"
-   crossoff doctor
+   crossoff migrate "/path/to/synced-folder/crossoff-shared"
    ```
 
-   Substitute that device’s local path if it differs. `doctor` should show the same board ID and a different writer ID. **Migrate once; join everywhere else.**
+2. Once that folder has synced, join it on the other device:
 
-Changes appear while you browse once their files arrive. If you see **shared conflict**, two edits to the same field are still available; this is a crossoff warning, not an ownCloud conflict copy. Once both clients finish syncing, close crossoff and run `crossoff conflicts`. To choose an alternative, run `crossoff resolve WRITER SEQUENCE` using the IDs shown. See the [operating guide](docs/shared-storage-operations.md) for recovery, export, and rollback.
+   ```sh
+   crossoff join "/path/to/synced-folder/crossoff-shared"
+   ```
+
+Replace the example path with the sync folder’s local path on each device. Set up once; join on additional devices. After setup, you can work offline and sync later. For migrating an existing board, backups, or conflicts, see the [shared storage guide](docs/shared-storage-operations.md).
 
 ## Configuration and data
 
@@ -100,7 +93,7 @@ mouse = true
 **Themes:** `tokyo-night`, `catppuccin-mocha`, `catppuccin-latte`, `dracula`, `gruvbox-dark`, `nord`, `solarized-light`, `rose-pine-dawn`.
 
 - **Local board:** `$XDG_DATA_HOME/crossoff` or `~/.local/share/crossoff`. Existing object and single-file boards stay in their current format. Use shared storage, not a mutable single-file or object store, if both devices will edit offline.
-- **Shared profile and backups:** `$XDG_STATE_HOME/crossoff` or `~/.local/state/crossoff`. Keep this directory private to each device and outside ownCloud. Only the shared board folder belongs in ownCloud.
+- **Shared profile and backups:** `$XDG_STATE_HOME/crossoff` or `~/.local/state/crossoff`. Keep this directory private to each device and outside any synced folder. Only the shared board folder should sync.
 - **Done tasks** are hidden after 24 hours, not automatically deleted.
 
 To uninstall, run `cargo uninstall crossoff` if you used Cargo, or remove only the installed executable if you downloaded a binary. This keeps your board, configuration, and backups.

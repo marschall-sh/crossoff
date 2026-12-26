@@ -1,6 +1,6 @@
 # Shared storage: operating guide
 
-Build the same branch on both machines (`cargo build --release --locked`). This is an opt-in Mac/Linux trial; no new dependencies on external services. It needs a regular local sync folder, not placeholders or a network mount. Use ownCloud's “available offline” setting for the whole board. Keep `$XDG_STATE_HOME/crossoff` (default `~/.local/state/crossoff`) **outside every synced folder**; don't sync or clone it. It holds a unique writer identity, verified backup, seed cache and durable pending edits. The app does not discover where your cloud client syncs.
+Build the same branch on both machines (`cargo build --release --locked`). This is an opt-in Mac/Linux trial; no new dependencies on external services. It needs a regular local sync folder, not placeholders or a network mount. Use the sync client’s “available offline” or “always keep on this device” setting for the whole board. The commands below use ownCloud as an example; substitute your local sync path for Dropbox, OneDrive, or another client. Keep `$XDG_STATE_HOME/crossoff` (default `~/.local/state/crossoff`) **outside every synced folder**; don't sync or clone it. It holds a unique writer identity, verified backup, seed cache and durable pending edits. The app does not discover where your cloud client syncs.
 
 ## Start with a copy
 
@@ -59,7 +59,7 @@ python3 -B tests/journal_pty.py target/debug/crossoff
 cargo check --locked --target aarch64-apple-darwin
 ```
 
-Automated checks use real CLI commands and terminal processes, test both legacy storage formats plus five tagged fixture sets, and simulate uploads arriving late, offline edits to the same field, conflict resolution, folder disappearance, replay after interruption, backups, rollback and rollover. Rust tests also cover stale/missing slot versions, duplicate keys, timer/checklist merging and exclusive local access. Apple Silicon cross-check is compilation only; the Mac terminal and live ownCloud delivery still need a smoke test.
+Automated checks use real CLI commands and terminal processes, test both legacy storage formats plus five tagged fixture sets, and simulate uploads arriving late, offline edits to the same field, conflict resolution, folder disappearance, replay after interruption, backups, rollback and rollover. Rust tests also cover stale/missing slot versions, duplicate keys, timer/checklist merging and exclusive local access. The automated Apple Silicon cross-check is compilation only and does not exercise any live sync provider. Validate the smoke test with your provider before relying on it for a live board.
 
 A release-build benchmark on a Linux local filesystem (1,000 tasks, 512 populated slots) measured about 50 ms for initial open, 9.4 ms for a warm scan and 5.2 ms for a durable edit (scan and edit medians of seven). Run `cargo test --release --locked shared_storage_cost -- --ignored --nocapture` to reproduce. This measures local storage, not ownCloud transfer or metadata overhead.
 
