@@ -221,11 +221,6 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
     app.mouse.scroll_limit.set(limit);
     f.render_widget(para.scroll((app.detail_scroll.min(limit as u16), 0)), body);
     let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
-    let copy = if app.copy_feedback_active() {
-        "copied!"
-    } else {
-        "copy"
-    };
     editor::hints(
         f,
         footer,
@@ -233,7 +228,7 @@ pub fn draw(f: &mut Frame, app: &App, area: Rect) {
         &[
             ("Esc", "back"),
             ("e", "edit"),
-            ("y", copy),
+            ("y", "copy"),
             ("Y", "markdown"),
             ("c", "description"),
         ],

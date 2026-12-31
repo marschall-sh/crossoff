@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from journal_pty import terminal
+from journal_pty import leave_saved_task, terminal
 from mouse_pty import wait_for
 
 REPO = Path(__file__).resolve().parents[1]
@@ -57,10 +57,14 @@ def call(binary, env, *args, error=None):
     return p.stdout
 
 
-def wait_slot(path, fd):
+def slot_versions(path):
+    return {(slot, slot.stat().st_mtime_ns) for slot in path.glob('writers/*/*.json')}
+
+
+def wait_slot(path, fd, previous=frozenset()):
     deadline = time.monotonic() + 5
     output = bytearray()
-    while not list(path.glob('writers/*/*.json')):
+    while not (slot_versions(path) - previous):
         assert time.monotonic() < deadline, f'offline save not published: {output[-2000:]!r}'
         # PTY writes block if the app renders a full frame and nobody reads it.
         if select.select([fd], [], [], 0.05)[0]:
@@ -176,14 +180,18 @@ def replicas(binary, root):
         wait_for(fd, b'SharedProbe')
         os.write(fd, b'e' + b'\x7f' * len('SharedProbe') + b'MacProbe\x13')
         wait_slot(a, fd)
+        leave_saved_task(fd)
         os.write(fd, b'nLaptopOnly\x13')
+        leave_saved_task(fd)
     with terminal(binary, linux) as fd:
         wait_for(fd, b'SharedProbe')
         assert not (b / 'writers').exists()
         os.write(fd, b'p')
         wait_slot(b, fd)
+        previous = slot_versions(b)
         os.write(fd, b'e' + b'\x7f' * len('SharedProbe') + b'LinuxProbe\x13')
-        wait_for(fd, b'LinuxProbe')
+        wait_slot(b, fd, previous)
+        leave_saved_task(fd)
         shutil.copytree(a / 'writers', b / 'writers', dirs_exist_ok=True)
         wait_for(fd, b'LaptopOnly')
     shutil.copytree(b / 'writers', a / 'writers', dirs_exist_ok=True)
@@ -216,7 +224,7 @@ def replicas(binary, root):
     with terminal(binary, mac) as fd:
         wait_for(fd, b'LaptopOnly')
         os.write(fd, b'nOfflineQueued\x13')
-        wait_for(fd, b'Saved locally; publication pending')
+        leave_saved_task(fd)
     call(binary, mac, 'recover', root / 'recovery')
     recovered = json.loads((root / 'recovery/legacy/data.json').read_bytes())
     assert 'OfflineQueued' in {task['title'] for task in recovered['tasks']}

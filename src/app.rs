@@ -241,15 +241,6 @@ fn insert_text(input: &mut TextInput, text: &str) {
     }
 }
 
-pub(crate) fn copy_to_system_clipboard(text: &str) {
-    if text.is_empty() {
-        return;
-    }
-    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-        let _ = clipboard.set_text(text.to_string());
-    }
-}
-
 // --- App State Enums ---
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -286,6 +277,17 @@ pub struct TaskEditState {
     pub checklist: Vec<ChecklistItem>,
     pub active_field: TaskField,
     pub editing_id: Option<Uuid>,
+    pub save_error: Option<&'static str>,
+}
+
+impl TaskEditState {
+    fn differs_from(&self, task: &Task) -> bool {
+        self.title.text != task.title
+            || self.description.text != task.description
+            || self.due_date != task.due_date
+            || self.label_ids != task.label_ids
+            || self.checklist != task.checklist
+    }
 }
 
 pub struct DatePickerState {
@@ -371,6 +373,7 @@ pub enum DeleteTarget {
 pub enum InputMode {
     Normal,
     TaskEdit(TaskEditState),
+    ConfirmDiscard(TaskEditState),
     DatePicker(DatePickerState),
     LabelPicker(LabelPickerState),
     ChecklistEditor(ChecklistEditorState),
@@ -396,7 +399,8 @@ pub struct App {
     pub theme: &'static Theme,
     pub yank_buffer: String,
     pub should_quit: bool,
-    pub copied_until: Option<Instant>,
+    pub(crate) clipboard: Option<arboard::Clipboard>,
+    pub(crate) copy_feedback: Option<(Instant, &'static str)>,
 }
 
 impl App {
@@ -421,7 +425,8 @@ impl App {
             detail_scroll: 0,
             yank_buffer: String::new(),
             should_quit: false,
-            copied_until: None,
+            clipboard: None,
+            copy_feedback: None,
         };
         Ok(app)
     }
@@ -499,13 +504,31 @@ impl App {
         self.selected_task().map(|t| t.id)
     }
 
-    pub fn copy_feedback_active(&self) -> bool {
-        self.copied_until
-            .is_some_and(|until| Instant::now() < until)
+    pub fn clipboard_message(&self) -> Option<&'static str> {
+        self.copy_feedback
+            .filter(|(until, _)| Instant::now() < *until)
+            .map(|(_, message)| message)
     }
 
-    fn mark_copied(&mut self) {
-        self.copied_until = Some(Instant::now() + Duration::from_secs(2));
+    fn copy_yank_buffer(&mut self) {
+        // On Linux the clipboard owner must remain alive to serve paste requests.
+        let message = if self.yank_buffer.is_empty() {
+            "Nothing to copy"
+        } else {
+            if self.clipboard.is_none() {
+                self.clipboard = arboard::Clipboard::new().ok();
+            }
+            if self
+                .clipboard
+                .as_mut()
+                .is_some_and(|clipboard| clipboard.set_text(self.yank_buffer.clone()).is_ok())
+            {
+                "Copied to clipboard"
+            } else {
+                "Clipboard unavailable (yanked in app)"
+            }
+        };
+        self.copy_feedback = Some((Instant::now() + Duration::from_secs(3), message));
     }
 
     fn copy_selected_description(&mut self) {
@@ -513,8 +536,7 @@ impl App {
             return;
         };
         self.yank_buffer = task.description.clone();
-        copy_to_system_clipboard(&self.yank_buffer);
-        self.mark_copied();
+        self.copy_yank_buffer();
     }
 
     fn copy_selected_task(&mut self, markdown: bool) {
@@ -586,8 +608,7 @@ impl App {
             }
         }
         self.yank_buffer = text;
-        copy_to_system_clipboard(&self.yank_buffer);
-        self.mark_copied();
+        self.copy_yank_buffer();
     }
 
     fn clamp_task_index(&mut self) {
@@ -624,6 +645,7 @@ impl App {
         match &self.input_mode {
             InputMode::Normal => self.handle_normal_key(key),
             InputMode::TaskEdit(_) => self.handle_task_edit_key(key),
+            InputMode::ConfirmDiscard(_) => self.handle_confirm_discard_key(key),
             InputMode::DatePicker(_) => self.handle_date_picker_key(key),
             InputMode::LabelPicker(_) => self.handle_label_picker_key(key),
             InputMode::ChecklistEditor(_) => self.handle_checklist_editor_key(key),
@@ -747,6 +769,7 @@ impl App {
                 checklist: vec![],
                 active_field: TaskField::Title,
                 editing_id: None,
+                save_error: None,
             });
         }
     }
@@ -776,6 +799,7 @@ impl App {
                 checklist,
                 active_field: TaskField::Title,
                 editing_id: Some(id),
+                save_error: None,
             });
         }
     }
@@ -940,7 +964,8 @@ impl App {
             &self.input_mode,
             InputMode::TaskEdit(state)
                 if state.active_field == TaskField::Description
-                    && !matches!(state.description_mode, DescriptionMode::Insert)
+                    && (state.description_pending_d
+                        || !matches!(state.description_mode, DescriptionMode::Normal))
         );
         let active_field = match &self.input_mode {
             InputMode::TaskEdit(state) => state.active_field,
@@ -950,9 +975,7 @@ impl App {
             KeyCode::Esc if intercept_esc => {
                 self.handle_description_key(key);
             }
-            KeyCode::Esc => {
-                self.input_mode = InputMode::Normal;
-            }
+            KeyCode::Esc => self.request_close_task(),
             KeyCode::Enter if active_field == TaskField::Description => {
                 self.handle_description_key(key);
             }
@@ -998,6 +1021,10 @@ impl App {
         let visual = state.description_mode.clone();
         match visual {
             DescriptionMode::Insert => match key.code {
+                KeyCode::Esc => {
+                    state.description_mode = DescriptionMode::Normal;
+                    state.description_pending_d = false;
+                }
                 KeyCode::Char('g') if key.modifiers.contains(KeyModifiers::CONTROL) => {
                     state.description_mode = DescriptionMode::Normal;
                     state.description_pending_d = false;
@@ -1072,10 +1099,7 @@ impl App {
                     state.description_pending_d = false;
                     move_cursor_line_end(&mut state.description)
                 }
-                KeyCode::Esc => {
-                    state.description_mode = DescriptionMode::Insert;
-                    state.description_pending_d = false;
-                }
+                KeyCode::Esc => state.description_pending_d = false,
                 KeyCode::Enter => {
                     state.description_mode = DescriptionMode::Insert;
                     state.description_pending_d = false;
@@ -1100,10 +1124,10 @@ impl App {
                 KeyCode::Char('y') => {
                     let (start, end) = selection_bounds(anchor, state.description.cursor);
                     self.yank_buffer = state.description.text[start..end].to_string();
-                    copy_to_system_clipboard(&self.yank_buffer);
                     state.description.cursor = start;
                     state.description_mode = DescriptionMode::Normal;
                     state.description_pending_d = false;
+                    self.copy_yank_buffer();
                 }
                 KeyCode::Char('d') | KeyCode::Char('p') => {
                     let (start, end) = selection_bounds(anchor, state.description.cursor);
@@ -1145,10 +1169,10 @@ impl App {
                         state.description.cursor,
                     );
                     self.yank_buffer = state.description.text[start..end].to_string();
-                    copy_to_system_clipboard(&self.yank_buffer);
                     state.description.cursor = start;
                     state.description_mode = DescriptionMode::Normal;
                     state.description_pending_d = false;
+                    self.copy_yank_buffer();
                 }
                 KeyCode::Char('d') | KeyCode::Char('p') => {
                     let (start, end) = line_selection_bounds(
@@ -1264,53 +1288,123 @@ impl App {
         }
     }
 
-    fn save_task(&mut self) {
-        let task_data = if let InputMode::TaskEdit(ref state) = self.input_mode {
-            let title = state.title.text.trim().to_string();
-            if title.is_empty() {
-                None
-            } else {
-                Some((
-                    title,
-                    state.description.text.trim().to_string(),
-                    state.due_date,
-                    state.label_ids.clone(),
-                    state.checklist.clone(),
-                    state.editing_id,
-                ))
-            }
+    pub fn task_draft_dirty(&self, state: &TaskEditState) -> bool {
+        if let Some(id) = state.editing_id {
+            self.data
+                .tasks
+                .iter()
+                .find(|t| t.id == id)
+                .is_none_or(|task| state.differs_from(task))
         } else {
-            None
-        };
-
-        if let Some((title, description, due_date, label_ids, checklist, editing_id)) = task_data {
-            if let Some(id) = editing_id {
-                if let Some(task) = self.data.tasks.iter_mut().find(|t| t.id == id) {
-                    if task.title != title
-                        || task.description != description
-                        || task.due_date != due_date
-                        || task.label_ids != label_ids
-                        || task.checklist != checklist
-                    {
-                        task.title = title;
-                        task.description = description;
-                        task.due_date = due_date;
-                        task.label_ids = label_ids;
-                        task.checklist = checklist;
-                        task.updated_at = Utc::now();
-                    }
-                }
-            } else {
-                let mut task = Task::new(title);
-                task.description = description;
-                task.due_date = due_date;
-                task.label_ids = label_ids;
-                task.checklist = checklist;
-                self.data.tasks.push(task);
-            }
-            let _ = self.save();
+            !state.title.text.is_empty()
+                || !state.description.text.is_empty()
+                || state.due_date.is_some()
+                || !state.label_ids.is_empty()
+                || !state.checklist.is_empty()
         }
-        self.input_mode = InputMode::Normal;
+    }
+
+    fn request_close_task(&mut self) {
+        let InputMode::TaskEdit(state) = std::mem::replace(&mut self.input_mode, InputMode::Normal)
+        else {
+            return;
+        };
+        if self.task_draft_dirty(&state) {
+            self.input_mode = InputMode::ConfirmDiscard(state);
+        } else {
+            self.leave_task_editor(state.editing_id);
+        }
+    }
+
+    fn handle_confirm_discard_key(&mut self, key: KeyEvent) {
+        if !is_save(key) && !matches!(key.code, KeyCode::Esc | KeyCode::Char('n' | 'y')) {
+            return;
+        }
+        let InputMode::ConfirmDiscard(state) =
+            std::mem::replace(&mut self.input_mode, InputMode::Normal)
+        else {
+            return;
+        };
+        if key.code == KeyCode::Char('y') {
+            self.leave_task_editor(state.editing_id);
+        } else {
+            self.input_mode = InputMode::TaskEdit(state);
+            if is_save(key) {
+                self.save_task();
+            }
+        }
+    }
+
+    fn leave_task_editor(&mut self, id: Option<Uuid>) {
+        self.active_pane = ActivePane::Tasks;
+        if let Some(id) = id {
+            if let Some(lane) = self.data.tasks.iter().find(|t| t.id == id).map(|t| t.lane) {
+                if let Some(index) = self.tasks_for_lane(lane).iter().position(|t| t.id == id) {
+                    self.task_lane = lane;
+                    self.task_index = index;
+                    self.detail_scroll = 0;
+                    self.active_pane = ActivePane::Detail;
+                }
+            }
+        }
+    }
+
+    fn save_task(&mut self) {
+        let InputMode::TaskEdit(state) = &mut self.input_mode else {
+            return;
+        };
+        let title = state.title.text.trim();
+        if title.is_empty() {
+            state.save_error = Some("A task title is required");
+            return;
+        }
+        let index = if let Some(id) = state.editing_id {
+            let Some(index) = self.data.tasks.iter().position(|t| t.id == id) else {
+                state.save_error = Some("Task no longer available; edits kept");
+                return;
+            };
+            index
+        } else {
+            self.data.tasks.len()
+        };
+        let previous = self.data.tasks.get(index).cloned();
+        let mut task = previous
+            .clone()
+            .unwrap_or_else(|| Task::new(title.to_owned()));
+        if state.differs_from(&task) {
+            task.title = title.to_owned();
+            task.description = state.description.text.clone();
+            task.due_date = state.due_date;
+            task.label_ids = state.label_ids.clone();
+            task.checklist = state.checklist.clone();
+            task.updated_at = Utc::now();
+        }
+        let id = task.id;
+        let saved_title = task.title.clone();
+        if previous.is_some() {
+            self.data.tasks[index] = task;
+        } else {
+            self.data.tasks.push(task);
+        }
+        let saved = self.save().is_ok();
+        let InputMode::TaskEdit(state) = &mut self.input_mode else {
+            unreachable!("saving does not change modes");
+        };
+        if saved {
+            state.editing_id = Some(id);
+            if state.title.text != saved_title {
+                state.title = TextInput::new(saved_title);
+            }
+            state.save_error = None;
+        } else {
+            // Keep the draft dirty so closing it still requires confirmation.
+            if let Some(task) = previous {
+                self.data.tasks[index] = task;
+            } else {
+                self.data.tasks.pop();
+            }
+            state.save_error = Some("Not saved; Ctrl+S to retry");
+        }
     }
 
     // --- Date Picker Mode ---

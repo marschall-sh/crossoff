@@ -40,7 +40,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         app.mouse.layer();
     }
     let parent = match &app.input_mode {
-        InputMode::TaskEdit(s) => Some(s),
+        InputMode::TaskEdit(s) | InputMode::ConfirmDiscard(s) => Some(s),
         InputMode::DatePicker(s) => Some(&s.task_state),
         InputMode::LabelPicker(s) => Some(&s.task_state),
         InputMode::ChecklistEditor(s) => Some(&s.task_state),
@@ -67,6 +67,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     }
     match &app.input_mode {
         InputMode::TaskEdit(_) => {}
+        InputMode::ConfirmDiscard(_) => dialogs::draw_confirm_discard(f, app),
         InputMode::DatePicker(state) => dialogs::draw_date_picker(f, app, state),
         InputMode::LabelPicker(state) => dialogs::draw_label_picker(f, app, state),
         InputMode::ChecklistEditor(state) => editor::draw_checklist(f, app, state),
@@ -104,6 +105,14 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
     if let Some(message) = &app.storage_error {
         f.render_widget(
             Paragraph::new(message.as_str()).style(Style::default().fg(theme.error)),
+            bar_area,
+        );
+        return;
+    }
+
+    if let Some(message) = app.clipboard_message() {
+        f.render_widget(
+            Paragraph::new(message).style(Style::default().fg(theme.fg)),
             bar_area,
         );
         return;
