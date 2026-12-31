@@ -23,15 +23,20 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
     editor::surface(f, area, theme);
 
     let title = if state.editing_id.is_some() {
-        " Edit Task "
+        "Edit Task"
     } else {
-        " New Task "
+        "New Task"
+    };
+    let dirty = if app.task_draft_dirty(state) {
+        " *"
+    } else {
+        ""
     };
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(theme.accent))
-        .title(title)
+        .title(format!(" {title}{dirty} "))
         .title_style(
             Style::default()
                 .fg(theme.accent)
@@ -39,6 +44,14 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
         )
         .style(Style::default().bg(theme.header_bg));
 
+    let block = if let Some(message) = state.save_error {
+        block.title_bottom(Span::styled(
+            format!(" {message} "),
+            Style::default().fg(theme.error),
+        ))
+    } else {
+        block
+    };
     let inner = block.inner(area);
     f.render_widget(block, area);
 
@@ -213,11 +226,11 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
                 ("^S", "save"),
                 ("^G", "vim"),
                 ("Tab", "next"),
-                ("Esc", "cancel"),
+                ("Esc", "normal"),
             ],
             DescriptionMode::Normal => &[
                 ("^S", "save"),
-                ("Esc", "exit"),
+                ("Esc", "back"),
                 ("v", "visual"),
                 ("V", "line"),
                 ("p", "paste"),
@@ -232,12 +245,12 @@ pub fn draw_task_edit(f: &mut Frame, app: &App, state: &TaskEditState) {
                 ("^S", "save"),
             ],
         },
-        TaskField::Title => &[("^S", "save"), ("Tab", "next"), ("Esc", "cancel")],
+        TaskField::Title => &[("^S", "save"), ("Tab", "next"), ("Esc", "back")],
         _ => &[
             ("Enter", "open"),
             ("^S", "save"),
             ("Tab", "next"),
-            ("Esc", "cancel"),
+            ("Esc", "back"),
         ],
     };
     editor::hints(f, row(inner.bottom() - 1), app, actions);
@@ -867,6 +880,35 @@ pub fn draw_confirm_delete(f: &mut Frame, app: &App, target: &DeleteTarget) {
     }
 }
 
+pub fn draw_confirm_discard(f: &mut Frame, app: &App) {
+    let theme = app.theme;
+    let area = centered_rect(42, 5, f.area());
+    editor::surface(f, area, theme);
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(Style::default().fg(theme.warning))
+        .title(" Unsaved Changes ")
+        .style(Style::default().bg(theme.bg));
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    f.render_widget(
+        Paragraph::new("Discard this draft?").style(Style::default().fg(theme.fg)),
+        Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), 1),
+    );
+    editor::hints(
+        f,
+        Rect::new(
+            inner.x + 1,
+            inner.bottom() - 1,
+            inner.width.saturating_sub(2),
+            1,
+        ),
+        app,
+        &[("Esc", "keep"), ("^S", "save"), ("y", "discard")],
+    );
+}
+
 // --- Help Dialog ---
 
 pub fn draw_help(f: &mut Frame, app: &App) {
@@ -912,10 +954,10 @@ pub fn draw_help(f: &mut Frame, app: &App) {
         help_line("    /", "Fuzzy search all tasks", key, desc),
         Line::from(""),
         Line::from(Span::styled("  Editors", section)),
-        help_line("    Ctrl+S", "Save (works everywhere)", key, desc),
+        help_line("    Ctrl+S", "Save without closing the task", key, desc),
         help_line("    Tab / Shift+Tab / ↑↓", "Navigate fields", key, desc),
         help_line("    Enter", "Confirm / Open sub-editor", key, desc),
-        help_line("    Esc", "Cancel / Go back", key, desc),
+        help_line("    Esc", "Go back (ask before discarding)", key, desc),
         Line::from(""),
         Line::from(Span::styled("  Description Vim Mode", section)),
         help_line("    Ctrl+G", "Toggle vim mode", key, desc),
@@ -930,12 +972,7 @@ pub fn draw_help(f: &mut Frame, app: &App) {
             key,
             desc,
         ),
-        help_line(
-            "    Esc",
-            "Exit vim mode / leave visual selection",
-            key,
-            desc,
-        ),
+        help_line("    Esc", "Insert/Visual → Normal → task view", key, desc),
         Line::from(""),
         Line::from(Span::styled("  Date Picker", section)),
         help_line("    \u{2190}/\u{2192}", "Previous/next day", key, desc),

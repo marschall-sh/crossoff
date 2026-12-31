@@ -54,11 +54,15 @@ Run `crossoff` to open the board. Run `crossoff --version`, or press `?` in the 
 | `n` / `e` / `d` | Create, edit, or delete a task |
 | `p` / `t` | Toggle priority or start/stop the timer |
 | `/` | Search tasks |
-| `Ctrl+S` | Save in the editor |
+| `Ctrl+S` | Save without closing the task editor |
 | `?` | Open help and see the version |
 | `q` | Close details or quit from the board |
 
 Click a card to select it, double-click to edit, or drag it to another lane. Press `Esc` or release outside the lanes to cancel a drag. Dragging to **Done** stops the task’s timer; dragging it back reopens it.
+
+In the description, `Esc` leaves Insert or Visual mode and returns to Vim Normal mode. From there (or from another editor field), `Esc` returns to the task view, and another `Esc` returns to the board. If you have unsaved changes, the editor asks before discarding them: `Esc` keeps editing, `Ctrl+S` saves, and `y` discards.
+
+In the task view, `y` copies the task as plain text, `Y` copies Markdown, and `c` copies just its description. On Linux, copying uses X11 or a Wayland compositor with clipboard data-control support. If the desktop clipboard is unavailable, the text is still available to paste with `p` in the description’s Vim Normal mode. On X11 without a clipboard manager, paste before quitting crossoff.
 
 To edit a checklist, open the **Checklist** field with `Enter`. Use `n` to add an item, `Space` to toggle it, and `e` or `d` to edit or delete it. Pressing `Enter` on a blank item draft finishes entry. Press `Esc` to return to the task editor, then `Ctrl+S` to save.
 

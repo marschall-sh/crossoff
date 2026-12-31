@@ -1,5 +1,5 @@
 use super::*;
-use crate::app::TaskField;
+use crate::app::{DescriptionMode, TaskField};
 use crate::model::{AppData, ChecklistItem, Label, Task, TaskLane};
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -9,12 +9,25 @@ fn key(app: &mut App, code: KeyCode) {
     app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
 }
 
+fn save(app: &mut App) {
+    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+}
+
+fn leave_clean_edit(app: &mut App) {
+    key(app, KeyCode::Esc);
+    assert!(matches!(app.input_mode, InputMode::Normal));
+    assert_eq!(app.active_pane, ActivePane::Detail);
+    key(app, KeyCode::Esc);
+    assert_eq!(app.active_pane, ActivePane::Tasks);
+}
+
 #[test]
 fn timer_and_unchanged_editor_do_not_dirty_unrelated_tasks() {
     let mut app = editor(TaskField::Title);
     let original = app.data.tasks[0].clone();
-    app.handle_key(KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+    save(&mut app);
     assert_eq!(app.data.tasks[0], original);
+    leave_clean_edit(&mut app);
     let other = Task::new("other".into());
     app.data.tasks.push(other.clone());
     key(&mut app, KeyCode::Char('t'));
@@ -36,7 +49,8 @@ fn editor(field: TaskField) -> App {
         theme: crate::theme::by_name("tokyo-night"),
         yank_buffer: String::new(),
         should_quit: false,
-        copied_until: None,
+        clipboard: None,
+        copy_feedback: None,
         mouse: Default::default(),
         mouse_enabled: true,
     };
@@ -76,10 +90,114 @@ fn click(app: &mut App, text: &str) {
     mouse(app, pos, Kind::Down(Left));
     mouse(app, pos, Kind::Up(Left));
 }
+
+#[test]
+fn description_escape_unwinds_modes_and_protects_the_draft() {
+    let mut app = editor(TaskField::Description);
+    app.handle_paste("draft");
+    key(&mut app, KeyCode::Esc);
+    for visual in ['v', 'V'] {
+        key(&mut app, KeyCode::Char(visual));
+        key(&mut app, KeyCode::Esc);
+        assert!(matches!(&app.input_mode, InputMode::TaskEdit(s)
+            if matches!(s.description_mode, DescriptionMode::Normal)));
+    }
+    key(&mut app, KeyCode::Char('d'));
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s) if !s.description_pending_d));
+    key(&mut app, KeyCode::Esc);
+    assert!(
+        matches!(&app.input_mode, InputMode::ConfirmDiscard(s) if s.description.text == "draft")
+    );
+    assert!(render(&app, 120, 35).contains("Unsaved Changes"));
+    key(&mut app, KeyCode::Esc);
+    key(&mut app, KeyCode::Char('i'));
+    let pos = match &app.input_mode {
+        InputMode::TaskEdit(s) => s.description.cursor,
+        _ => panic!("expected to keep editing"),
+    };
+    save(&mut app);
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s)
+        if matches!(s.description_mode, DescriptionMode::Insert) && s.description.cursor == pos));
+    assert_eq!(app.data.tasks[0].description, "draft");
+    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
+}
+
+#[test]
+fn discard_requires_confirmation_and_covers_metadata() {
+    let mut app = editor(TaskField::DueDate);
+    let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 31);
+    let InputMode::TaskEdit(s) = &mut app.input_mode else {
+        panic!()
+    };
+    s.due_date = date;
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(&app.input_mode, InputMode::ConfirmDiscard(s) if s.due_date == date));
+    key(&mut app, KeyCode::Enter);
+    assert!(matches!(app.input_mode, InputMode::ConfirmDiscard(_)));
+    click(&mut app, "y discard");
+    assert!(matches!(app.input_mode, InputMode::Normal));
+    assert_eq!(app.active_pane, ActivePane::Detail);
+    assert_eq!(app.data.tasks[0].due_date, None);
+}
+
+#[test]
+fn a_failed_write_leaves_the_draft_dirty_and_retryable() {
+    let mut app = editor(TaskField::Title);
+    let dir = std::env::temp_dir().join(format!("crossoff-edit-{}", uuid::Uuid::new_v4()));
+    let config = crate::config::Config {
+        data_dir: Some(dir.to_string_lossy().into_owned()),
+        storage: crate::config::StorageMode::SingleFile,
+        ..Default::default()
+    };
+    app.store = crate::store::Store::open(&config).unwrap().0;
+    app.save().unwrap();
+    // Replace the directory with a file so the next save fails even as root.
+    let backup = dir.with_extension("backup");
+    std::fs::rename(&dir, &backup).unwrap();
+    std::fs::File::create(&dir).unwrap();
+    app.handle_paste(" edited");
+    save(&mut app);
+    std::fs::remove_file(&dir).unwrap();
+    std::fs::rename(&backup, &dir).unwrap();
+    assert_eq!(app.data.tasks[0].title, "Parent task");
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s) if s.save_error.is_some()));
+    key(&mut app, KeyCode::Esc);
+    assert!(
+        matches!(&app.input_mode, InputMode::ConfirmDiscard(s) if s.title.text == "Parent task edited")
+    );
+    save(&mut app);
+    let saved = crate::store::Store::open(&config).unwrap().1;
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(saved.tasks[0].title, "Parent task edited");
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s) if s.save_error.is_none()));
+}
+
+#[test]
+fn saving_new_task_twice_updates_one_task_and_keeps_detail_selection() {
+    let mut app = editor(TaskField::Title);
+    leave_clean_edit(&mut app);
+    key(&mut app, KeyCode::Char('n'));
+    save(&mut app);
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s)
+        if s.editing_id.is_none() && s.save_error.is_some()));
+    assert_eq!(app.data.tasks.len(), 1);
+    app.handle_paste("New task");
+    save(&mut app);
+    assert!(matches!(&app.input_mode, InputMode::TaskEdit(s) if s.editing_id.is_some()));
+    app.handle_paste(" updated");
+    save(&mut app);
+    assert_eq!(app.data.tasks.len(), 2);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.active_pane, ActivePane::Detail);
+    assert_eq!(app.selected_task().unwrap().title, "New task updated");
+}
+
 #[test]
 fn mouse_board_and_modal_isolation() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     let mut other = Task::new("Other card".into());
     other.lane = TaskLane::Todo;
     app.data.tasks.push(other);
@@ -90,7 +208,6 @@ fn mouse_board_and_modal_isolation() {
         matches!(&app.input_mode, InputMode::TaskEdit(s) if s.editing_id == Some(app.data.tasks[1].id))
     );
     key(&mut app, KeyCode::Esc);
-    key(&mut app, KeyCode::Enter);
     assert_eq!(app.active_pane, ActivePane::Detail);
     click(&mut app, "ToDo");
     assert_eq!(app.task_lane, TaskLane::Todo);
@@ -105,7 +222,7 @@ fn mouse_board_and_modal_isolation() {
 #[test]
 fn double_click_description_edits_the_viewed_task() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     app.data.tasks[0].description = "Review the notes".into();
     let id = app.data.tasks[0].id;
     key(&mut app, KeyCode::Enter);
@@ -119,7 +236,7 @@ fn double_click_description_edits_the_viewed_task() {
 #[test]
 fn dragging_previews_destination_and_cancels_without_moving() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     let from = point(&app, "Parent task");
     let to = point(&app, "In Progress");
     for cancel in [true, false] {
@@ -143,7 +260,7 @@ fn dragging_previews_destination_and_cancels_without_moving() {
 #[test]
 fn floating_card_tracks_pointer_and_dims_source() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     let from = point(&app, "Parent task");
     mouse(&mut app, from, Kind::Down(Left));
     let mut term = Terminal::new(TestBackend::new(120, 35)).unwrap();
@@ -169,7 +286,7 @@ fn floating_card_tracks_pointer_and_dims_source() {
 #[test]
 fn compact_preview_stays_visible_at_edges() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     render(&app, 64, 18);
     mouse(&mut app, (7, 8), Kind::Down(Left));
     for pos in [(63, 17), (0, 0)] {
@@ -182,7 +299,7 @@ fn compact_preview_stays_visible_at_edges() {
 #[test]
 fn mouse_buttons_hover_cancel_and_resize() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     let pos = point(&app, "n new");
     let bg = |app: &App| {
         let mut term = Terminal::new(TestBackend::new(120, 35)).unwrap();
@@ -205,7 +322,7 @@ fn mouse_buttons_hover_cancel_and_resize() {
 #[test]
 fn mouse_wheel_uses_hovered_lane_and_stops_at_end() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     for i in 0..8 {
         let mut t = Task::new(format!("Task {i}"));
         t.lane = TaskLane::Todo;
@@ -244,7 +361,7 @@ fn mouse_labels_and_text_cursor() {
 #[test]
 fn mouse_search_and_delete_cancel() {
     let mut app = editor(TaskField::Title);
-    key(&mut app, KeyCode::Esc);
+    leave_clean_edit(&mut app);
     let mut other = Task::new("Unique result".into());
     other.lane = TaskLane::Todo;
     app.data.tasks.push(other);

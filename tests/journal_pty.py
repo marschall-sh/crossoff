@@ -37,6 +37,11 @@ def terminal(binary, env):
             os.waitpid(pid, 0)
 
 
+def leave_saved_task(fd):
+    # CSI-u Escape is unambiguous when multiple keystrokes are sent in one write.
+    os.write(fd, b'\x1b[27u\x1b[27u')  # editor -> task view -> board
+
+
 def check(binary, root):
     mac, linux = root / 'mac', root / 'linux'
     config = root / 'config/crossoff/config.toml'
@@ -56,6 +61,7 @@ def check(binary, root):
     with terminal(binary, env) as fd:
         wait_for(fd, b'SharedProbe')
         os.write(fd, b'nLaptopOnly\x13')  # new task, Ctrl+S
+        leave_saved_task(fd)
     incoming, = (mac / 'events').glob('*.json')
     config.write_text(f'storage = "journal"\ndata_dir = "{linux}"\n')
     with terminal(binary, env) as fd:
