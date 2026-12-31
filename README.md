@@ -37,7 +37,7 @@ Substitute the downloaded filename for your platform. Make sure the destination 
 **Build or update with Cargo:**
 
 ```sh
-cargo install --locked --git https://github.com/marschall-sh/crossoff --tag v0.6.1
+cargo install --locked --git https://github.com/marschall-sh/crossoff --tag v0.6.2
 ```
 
 Run `crossoff` to open the board. Run `crossoff --version`, or press `?` in the app, to check which version you're using. Updating never opts you into shared storage or converts your board.
